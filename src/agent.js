@@ -163,7 +163,8 @@ export class Agent {
         if (!locked && PROMPTS[p.format] && (enabled.includes(p.format) || p.format === fmt)) fmt = p.format;
         const n = Math.round(+p.count);
         plan = { angle: String(p.angle).slice(0, 240), criterion: String(p.criterion || '').slice(0, 120), why: String(p.why || '').slice(0, 160), count: n >= 3 && n <= 20 ? n : null,
-          tier_labels: fmt === 'tier' && Array.isArray(p.tier_labels) ? p.tier_labels.map(x => String(x).trim().slice(0, 16)).filter(Boolean).slice(0, 6) : [] };
+          tier_labels: fmt === 'tier' && Array.isArray(p.tier_labels) ? p.tier_labels.map(x => String(x).trim().slice(0, 16)).filter(Boolean).slice(0, 6) : [],
+          hook_idea: String(p.hook_idea || '').slice(0, 120), contrarian: (Array.isArray(p.contrarian) ? p.contrarian : []).map(x => String(x).slice(0, 140)).slice(0, 3), gems: (Array.isArray(p.gems) ? p.gems : []).map(x => String(x).slice(0, 60)).slice(0, 3) };
       }
     }
     // 2) the writer
@@ -180,10 +181,11 @@ export class Agent {
     }
     if (!body) throw new Error('the AI did not return a usable post');
     // 3) the critic: check placements, labels, hook and caption like a skeptical reader, and fix what's off
-    let reviewed = null;
+    let reviewed = null, score = null;
     if (brain.review !== false) {
       const draft = Object.fromEntries(Object.entries(res).filter(([k]) => !k.startsWith('_')));
       const rv = await this.ai.generate(reviewPrompt({ cfg: this.cfg, format: fmt, plan, draft }), { json: true }).catch(e => { warn('review failed:', e.message); return null; });
+      if (rv && Number.isFinite(+rv.score)) score = Math.max(1, Math.min(10, Math.round(+rv.score)));
       if (rv && rv.ok === true) reviewed = 'ok';
       else if (rv && rv.hook && rv.hook !== 'SKIP' && !isBlocked(rv.hook)) {
         const fixed = shapeFormat(fmt, rv);
@@ -195,7 +197,7 @@ export class Agent {
       hook: String(res.hook).trim().slice(0, 200), question: String(res.question || '').trim().slice(0, 100), subtitle: String(res.subtitle || '').slice(0, 100),
       format: fmt, ...body, caption: String(res.caption || '').trim().slice(0, 280),
       check: (res._noSearch ? 'No live web check (free Gemini key): confirm the items and prices. ' : '') + String(res.check || ''), sources: (res._sources || []).slice(0, 5), createdAt: Date.now(),
-      plan, reviewed, locked: !!locked
+      plan, reviewed, score, locked: !!locked
     };
     if (replaces && this.S.drafts[replaces]) this.S.drafts[replaces].status = 'skipped';
     this.S.drafts[d.id] = d;
@@ -237,6 +239,7 @@ export class Agent {
     else lines.push(`🗓 Goes out: ${this.slotLabel(d)}`);
     lines.push(`🎨 ${FORMAT_NAMES[d.format || 'tier']}${d.family ? ` · ${e(d.family)}` : ''}`);
     if (d.plan?.angle) lines.push(`🧠 Angle: ${e(d.plan.angle)}${d.reviewed === 'fixed' ? ' (the critic fixed some placements)' : ''}`);
+    if (d.score) lines.push(`🔥 Scroll-stop score: ${d.score}/10${d.reviewed === 'fixed' ? ' (after the critic rewrote it)' : ''}`);
     const check = (d.check || '').trim();
     if (check && !/^nothing to check\.?$/i.test(check)) lines.push(`✅ <b>Check before posting:</b> ${e(check)}`);
     if (d.sources?.length) lines.push(`Sources: ${d.sources.slice(0, 3).map(e).join(' , ')}`);

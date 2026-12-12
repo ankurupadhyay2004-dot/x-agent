@@ -57,7 +57,14 @@ export class AI {
 /* ---------- prompts ---------- */
 
 // The editor's plan, passed to the writer.
-const planLine = plan => plan?.angle ? `Editor's plan, follow it: ${plan.angle}${plan.criterion ? ` Criterion: ${plan.criterion}.` : ''}${plan.count ? ` Use exactly ${plan.count} items.` : ''}\n` : '';
+const planLine = plan => {
+  if (!plan?.angle) return '';
+  const L = [`Editor's plan, follow it: ${plan.angle}${plan.criterion ? ` Criterion: ${plan.criterion}.` : ''}${plan.count ? ` Use exactly ${plan.count} items.` : ''}`];
+  if (plan.hook_idea) L.push(`Hook direction: ${plan.hook_idea}`);
+  if (plan.contrarian?.length) L.push(`Bold placements to include (with a reason the reader can feel): ${plan.contrarian.join('; ')}`);
+  if (plan.gems?.length) L.push(`Lesser-known picks to include: ${plan.gems.join('; ')}`);
+  return L.join('\n') + '\n';
+};
 
 const FORMAT_GUIDE = {
   tier: 'tier list: items differ clearly on one criterion, best at the top',
@@ -79,10 +86,13 @@ Think before you choose:
 2. Match the format to the content: tier when items clearly differ in quality on one criterion; curve when beginners, average people and experts approach it differently; matrix when items trade off on two dimensions, or when every item is good but differs in cost and payoff; iceberg when the topic goes from well known to obscure.
 3. Respect the material. If every item is good advice (a respected person's principles, a classic book list), never label any of it bad or "worst": rank by something where the bottom is not bad (do first vs later, underrated vs overrated, hardest vs easiest), or map it on a 2x2.
 4. Use the number of items the content really has. If the topic is a fixed list (13 rules, 7 habits), use all of them. Otherwise pick a natural count between 8 and 16; do not default to 13.
-5. For a tier list, pick labels that match the angle: S, A, B, C, D only when lower tiers really are worse; otherwise 3 to 5 short labels such as "Do this first", "This year", "Later" (each at most 14 characters).
+5. Kill the generic version. If this is a list people have seen 100 times (popular self-help books, famous habits), find the twist: a sharp, checkable criterion ("how much of the book is actually useful", "how fast you feel the result", "cost per real benefit") instead of a vague one ("life impact", "value").
+6. Plan 2 or 3 bold placements most people would disagree with but that you can defend in one line, and 2 or 3 lesser-known picks the reader probably hasn't heard of (real ones only), so the post is worth saving.
+7. Plan a hook with tension or curiosity, not a description. Good: "I read 12 'life-changing' books. Only 2 changed anything." / "Most people do these 10 habits in the wrong order." Bad: "Ranking 12 books by impact".
+8. For a tier list, pick labels that match the angle: S, A, B, C, D only when lower tiers really are worse; otherwise 3 to 5 short labels such as "Do this first", "This year", "Later" (each at most 14 characters).
 
 Return ONLY JSON:
-{"format": "one of: ${enabled.join(', ')}", "angle": "one sentence: what is compared, for whom, by what", "criterion": "the ranking criterion, or the two axes", "tier_labels": ["only for a tier list, top to bottom"], "count": the number of items, "why": "one short sentence on why this angle and format fit"}`;
+{"format": "one of: ${enabled.join(', ')}", "angle": "one sentence: what is compared, for whom, by what", "criterion": "the ranking criterion, or the two axes", "tier_labels": ["only for a tier list, top to bottom"], "count": the number of items, "hook_idea": "the hook with tension, at most 90 characters", "contrarian": ["2 or 3 bold placements, each: item -> where, because ..."], "gems": ["2 or 3 lesser-known items"], "why": "one short sentence on why this angle and format fit"}`;
 }
 
 // Step 3, the critic: check the draft like a sharp, skeptical reader and fix it.
@@ -97,7 +107,9 @@ Check it like a smart, skeptical reader:
 - Does any label call a good item bad? Does any item not fit the hook? Is anything false or made up?
 - Is the hook specific and true to the content (right count, no exaggeration)?
 - Is the caption sharp, and does its opinion match the image?
-If it is already good, return {"ok": true}. Otherwise return the corrected post as the same JSON shape with every field, and nothing else.`;
+- Scroll-stop test: would a stranger scrolling X stop for this, save it or reply? Score it 1 to 10. Generic lists of the most obvious items, vague criteria, descriptive hooks ("Ranking X by Y") and items with no verdict score 6 or lower.
+- For a tier list, does every item carry a short, punchy verdict after " | " that teaches something (e.g. "📘 Atomic Habits | Read ch. 1-4, skip the rest")?
+If it is good and scores 7 or more, return {"ok": true, "score": the score}. Otherwise rewrite it until it would score 8 or more (sharper hook, bolder defensible placements, a lesser-known gem, punchier verdicts), and return the corrected post as the same JSON shape with every field plus "score", and nothing else.`;
 }
 export function tierListPrompt({ cfg, category, topic, criterion, research, avoid, dateText, plan }) {
   const labels = Array.isArray(plan?.tier_labels) && plan.tier_labels.length >= 3 ? plan.tier_labels.slice(0, 6) : null;
@@ -107,9 +119,9 @@ Today is ${dateText}.
 ${topic ? `Topic: ${topic}${criterion ? `\nRank by: ${criterion}` : ''}` : `Category: ${category}\nPick ONE fresh, specific comparison in this category that a lot of people would want to save and argue about.`}
 ${avoid.length ? `Do not repeat these earlier posts:\n- ${avoid.slice(-25).join('\n- ')}` : ''}
 
-${planLine(plan)}Format to copy: a one-line hook like "Ranking ___ by ___" with a number in it when natural, and an image with ${labels ? `${labels.length} tiers named, top to bottom: ${labels.join(' / ')}` : '4 or 5 tiers from best to worst (S, A, B, C, D)'}, ${plan?.count ? `${plan.count} items in total` : '8 to 16 items in total (pick the natural number, do not default to 13)'}.
+${planLine(plan)}Format to copy: a one-line hook with tension or curiosity (not a plain "Ranking ___ by ___"; e.g. "I read 12 'life-changing' books. Only 2 changed anything."), and an image with ${labels ? `${labels.length} tiers named, top to bottom: ${labels.join(' / ')}` : '4 or 5 tiers from best to worst (S, A, B, C, D)'}, ${plan?.count ? `${plan.count} items in total` : '8 to 16 items in total (pick the natural number, do not default to 13)'}.
 Every item must fit the hook exactly: if the hook says "daily habits", every item is something done daily. Make items specific and concrete, not vague.
-Put one placement most people will disagree with, but only if you can defend it. Keep one obvious pick everyone agrees with.
+Put 2 or 3 placements most people will disagree with, each defensible in one line, plus 2 or 3 lesser-known picks worth discovering. Keep one obvious pick everyone agrees with. No generic, vague list: every item must earn its place.
 ${research ? `This topic needs real, current facts. Use Google Search. Only include things that really exist now; for products, ones sold in India now, with a typical price in rupees, written as "Brand Product (₹price)". If you are not sure something exists or its price, leave it out.` : `Use well-known, accurate ideas. No made-up studies, no health or medical claims, no named real people unless the fact is widely known.`}
 ${noGo.length ? `Never touch: ${noGo.join('; ')}. If the topic needs any of these, return {"hook": "SKIP"}.` : ''}
 
@@ -118,7 +130,7 @@ Return ONLY JSON:
   "hook": "the first line of the post, at most 90 characters, no hashtags, no emojis",
   "question": "a second line that invites replies or sharing, at most 80 characters, e.g. What would you move? or Send this to someone who ranks X too high",
   "subtitle": "one short line under the title on the image, at most 70 characters",
-  "tiers": [ { "name": "${labels ? 'the tier name from the plan' : 'S, A, B, C or D'}", "note": "what this tier means, at most 40 characters", "items": ["1 to 6 items. Each starts with ONE fitting emoji and a space, then at most 30 characters, e.g. \"🛌 Same bedtime every night\""] } ],
+  "tiers": [ { "name": "${labels ? 'the tier name from the plan' : 'S, A, B, C or D'}", "note": "what this tier means, at most 40 characters", "items": ["1 to 6 items. Each is ONE fitting emoji, a space, the name (at most 26 characters), then \" | \" and a punchy verdict of at most 30 characters that teaches something, e.g. \"📘 Atomic Habits | Read ch. 1-4, skip the rest\""] } ],
   "caption": "the text that goes above the image on X: 2 or 3 short lines, at most 240 characters. Line 1 hooks curiosity (it can match the image title). Line 2 is one sharp, defensible opinion about a placement. Line 3 is a question that invites replies. No hashtags, no links, no emojis",
   "check": "the one specific name, number or fact in this post most worth double-checking before posting, in at most 90 characters, or Nothing to check"
 }`;

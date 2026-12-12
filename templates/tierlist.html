@@ -16,10 +16,13 @@
   .label { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 10px 8px; color: #141413; }
   .label b { font-size: 76px; font-weight: 900; line-height: 1; letter-spacing: -0.03em; }
   .label b.word { font-size: 28px; line-height: 1.05; letter-spacing: -0.01em; }
+  .label small { display: block; margin-top: 6px; font-size: 19px; font-weight: 800; line-height: 1.08; }
   .items { background: #1E1E1C; display: flex; flex-wrap: wrap; gap: 10px; padding: 12px; align-content: center; }
   .tile { width: 218px; min-height: 144px; border-radius: 10px; background: #2B2B28; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 12px 12px 14px; text-align: center; }
   .tile i { font-style: normal; font-size: 50px; line-height: 1; }
   .tile span { font-size: 23px; font-weight: 700; line-height: 1.12; color: #F4F2EC; }
+  .tile em { font-style: normal; font-size: 19px; font-weight: 600; line-height: 1.18; color: #F0C987; }
+  .tile.v { min-height: 176px; gap: 6px; }
   .tile.plain span { font-size: 25px; }
   .foot { display: flex; justify-content: space-between; align-items: center; margin-top: 22px; font-size: 22px; color: #A9A59B; font-weight: 700; }
   .foot .save { color: #F4F2EC; }
@@ -31,21 +34,30 @@
   const D = window.DATA;
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   // classic tier colours, top to bottom
-  const COLORS = ['#FF7F7F', '#FFBF7F', '#FFDF7F', '#FFFF7F', '#BFFF7F', '#7FDBFF'];
+  // warm to cool, top to bottom; the bottom tiers are grey so "worst" never looks like "good"
+  const COLORS = ['#FF7F7F', '#FFBF7F', '#FFDF7F', '#FFFF7F', '#B9B5AC', '#8E8A82'];
+  const BY_LETTER = { S: '#FF7F7F', A: '#FFBF7F', B: '#FFDF7F', C: '#FFFF7F', D: '#B9B5AC', E: '#A3A097', F: '#8E8A82' };
   // "S Tier" -> "S"; anything that isn't a single letter keeps its words
-  const label = name => { const m = String(name || '').trim().match(/^([SABCDEF])(\s*[-–]?\s*tier)?$/i); return m ? { text: m[1].toUpperCase(), word: false } : { text: String(name || ''), word: true }; };
+  const label = name => {
+    const s = String(name || '').trim();
+    let m = s.match(/^([SABCDEF])(\s*[-–]?\s*tier)?$/i); if (m) return { text: m[1].toUpperCase(), word: false, letter: m[1].toUpperCase() };
+    m = s.match(/^([SABCDEF])(?:\s*tier)?\s*[:\-–|]\s*(.+)$/i); if (m) return { text: m[1].toUpperCase(), small: m[2], word: false, letter: m[1].toUpperCase() };
+    return { text: s, word: true };
+  };
   // split a leading emoji off the item text, if there is one
   const seg = new Intl.Segmenter('en', { granularity: 'grapheme' });
   const split = item => {
-    const s = String(item || '').trim(); const first = [...seg.segment(s)][0]?.segment || '';
-    return /\p{Extended_Pictographic}/u.test(first) ? { emoji: first, text: s.slice(first.length).trim() } : { emoji: '', text: s };
+    let s = String(item || '').trim(); let verdict = '';
+    const bar = s.indexOf(' | '); if (bar > 0) { verdict = s.slice(bar + 3).trim(); s = s.slice(0, bar).trim(); }
+    const first = [...seg.segment(s)][0]?.segment || '';
+    return /\p{Extended_Pictographic}/u.test(first) ? { emoji: first, text: s.slice(first.length).trim(), verdict } : { emoji: '', text: s, verdict };
   };
   document.getElementById('card').innerHTML = `
     <h1>${esc(D.title)}</h1>${D.subtitle ? `<div class="sub">${esc(D.subtitle)}</div>` : ''}
     <div class="board">${D.tiers.map((t, i) => { const l = label(t.name); return `
       <div class="tier">
-        <div class="label" style="background:${COLORS[i % COLORS.length]}"><b class="${l.word ? 'word' : ''}">${esc(l.text)}</b></div>
-        <div class="items">${t.items.map(x => { const it = split(x); return `<div class="tile ${it.emoji ? '' : 'plain'}">${it.emoji ? `<i>${it.emoji}</i>` : ''}<span>${esc(it.text)}</span></div>`; }).join('')}</div>
+        <div class="label" style="background:${(l.letter && BY_LETTER[l.letter]) || COLORS[i % COLORS.length]}"><b class="${l.word ? 'word' : ''}">${esc(l.text)}</b>${l.small ? `<small>${esc(l.small)}</small>` : ''}</div>
+        <div class="items">${t.items.map(x => { const it = split(x); return `<div class="tile ${it.emoji ? '' : 'plain'} ${it.verdict ? 'v' : ''}">${it.emoji ? `<i>${it.emoji}</i>` : ''}<span>${esc(it.text)}</span>${it.verdict ? `<em>${esc(it.verdict)}</em>` : ''}</div>`; }).join('')}</div>
       </div>`; }).join('')}</div>
     <div class="foot"><span class="save">🔖 Save this for later</span><span>${esc(D.handle || '')}</span></div>`;
 </script>

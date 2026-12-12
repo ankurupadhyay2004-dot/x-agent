@@ -33,7 +33,7 @@ export function shapeFormat(format, res) {
     return { levels: levels.slice(0, 6).map(l => ({ name: str(l.name, 26), items: l.items.map(x => str(x, 34)).filter(Boolean).slice(0, 5) })) };
   }
   if (!Array.isArray(res.tiers) || res.tiers.length < 3) return null;
-  return { tiers: res.tiers.map(t => ({ name: str(t.name, 30), note: str(t.note, 60), items: (t.items || []).map(x => str(x, 48)).slice(0, 8) })) };
+  return { tiers: res.tiers.map(t => ({ name: str(t.name, 30), note: str(t.note, 60), items: (t.items || []).map(x => str(x, 80)).slice(0, 8) })) };
 }
 
 // A topic can ask for its format in words: "... ranked S tier", "... iceberg", "... on a 2x2 graph", "... ranked by IQ".

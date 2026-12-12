@@ -15,7 +15,7 @@
   .tier { display: grid; grid-template-columns: 150px 1fr; min-height: 168px; }
   .label { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 10px 8px; color: #141413; }
   .label b { font-size: 76px; font-weight: 900; line-height: 1; letter-spacing: -0.03em; }
-  .label b.word { font-size: 28px; line-height: 1.05; letter-spacing: -0.01em; }
+  .label b.word { font-size: 28px; line-height: 1.05; letter-spacing: -0.01em; overflow-wrap: anywhere; }
   .label small { display: block; margin-top: 6px; font-size: 19px; font-weight: 800; line-height: 1.08; }
   .items { background: #1E1E1C; display: flex; flex-wrap: wrap; gap: 10px; padding: 12px; align-content: center; }
   .tile { width: 218px; min-height: 144px; border-radius: 10px; background: #2B2B28; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 12px 12px 14px; text-align: center; }
@@ -44,6 +44,8 @@
     m = s.match(/^([SABCDEF])(?:\s*tier)?\s*[:\-–|]\s*(.+)$/i); if (m) return { text: m[1].toUpperCase(), small: m[2], word: false, letter: m[1].toUpperCase() };
     return { text: s, word: true };
   };
+  // word labels shrink so the longest word fits the 150px cell
+  const fit = t => { const w = Math.max(...String(t).split(/\s+/).map(x => x.length)); return w > 11 ? 19 : w > 9 ? 22 : w > 7 ? 25 : 28; };
   // split a leading emoji off the item text, if there is one
   const seg = new Intl.Segmenter('en', { granularity: 'grapheme' });
   const split = item => {
@@ -56,7 +58,7 @@
     <h1>${esc(D.title)}</h1>${D.subtitle ? `<div class="sub">${esc(D.subtitle)}</div>` : ''}
     <div class="board">${D.tiers.map((t, i) => { const l = label(t.name); return `
       <div class="tier">
-        <div class="label" style="background:${(l.letter && BY_LETTER[l.letter]) || COLORS[i % COLORS.length]}"><b class="${l.word ? 'word' : ''}">${esc(l.text)}</b>${l.small ? `<small>${esc(l.small)}</small>` : ''}</div>
+        <div class="label" style="background:${(l.letter && BY_LETTER[l.letter]) || (D.tiers.length >= 4 && i === D.tiers.length - 1 ? '#8E8A82' : COLORS[i % COLORS.length])}"><b class="${l.word ? 'word' : ''}" style="${l.word ? `font-size:${fit(l.text)}px` : ''}">${esc(l.text)}</b>${l.small ? `<small>${esc(l.small)}</small>` : ''}</div>
         <div class="items">${t.items.map(x => { const it = split(x); return `<div class="tile ${it.emoji ? '' : 'plain'} ${it.verdict ? 'v' : ''}">${it.emoji ? `<i>${it.emoji}</i>` : ''}<span>${esc(it.text)}</span>${it.verdict ? `<em>${esc(it.verdict)}</em>` : ''}</div>`; }).join('')}</div>
       </div>`; }).join('')}</div>
     <div class="foot"><span class="save">🔖 Save this for later</span><span>${esc(D.handle || '')}</span></div>`;

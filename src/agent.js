@@ -5,7 +5,7 @@ import { tierListPrompt, replyPrompt, mentionReplyPrompt, trendsPrompt, weeklyPr
 import { replyIntent, postUrl } from './x.js';
 import { toCardData } from './render.js';
 import { Topics, isBlocked, formatScores } from './topics.js';
-import { FORMAT_NAMES, FORMAT_WORDS, PROMPTS, shapeFormat, hintedFormat, pickFormats } from './formats.js';
+import { fitCaption, FORMAT_NAMES, FORMAT_WORDS, PROMPTS, shapeFormat, hintedFormat, pickFormats } from './formats.js';
 import { Scout } from './scout.js';
 
 const IMG_DIR = path.join(ROOT, 'data', 'images');
@@ -195,7 +195,7 @@ export class Agent {
     const d = {
       id: shortId(), date, slot: trend ? null : slot, status: 'pending', category: category || '', topic: topic || '', family: family || category || 'Wildcard', criterion: criterion || '', research: !!research, trend: !!trend,
       hook: String(res.hook).trim().slice(0, 200), question: String(res.question || '').trim().slice(0, 100), subtitle: String(res.subtitle || '').slice(0, 100),
-      format: fmt, ...body, caption: String(res.caption || '').trim().slice(0, 280),
+      format: fmt, ...body, caption: fitCaption(res.caption),
       check: (res._noSearch ? 'No live web check (free Gemini key): confirm the items and prices. ' : '') + String(res.check || ''), sources: (res._sources || []).slice(0, 5), createdAt: Date.now(),
       plan, reviewed, score, locked: !!locked
     };

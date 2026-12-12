@@ -3,6 +3,21 @@
 import { tierListPrompt, curvePrompt, matrixPrompt, icebergPrompt } from './ai.js';
 import { formatScores } from './topics.js';
 
+// "📘 Atomic Habits | Read ch. 1-4, skip the rest": keep the name and verdict short, cut only at a word
+const cutWords = (s, n) => { s = String(s || '').trim(); if (s.length <= n) return s; const c = s.slice(0, n + 1); const i = c.lastIndexOf(' '); return (i > n * 0.5 ? c.slice(0, i) : s.slice(0, n)).replace(/[\s,;:.\-–—(]+$/, '') + '…'; };
+export const tileText = x => { const s = String(x || '').trim(); const i = s.indexOf(' | '); return i > 0 ? `${cutWords(s.slice(0, i), 30)} | ${cutWords(s.slice(i + 3), 34)}` : cutWords(s, 40); };
+// post text: keep whole lines or sentences within the limit
+export const fitCaption = (s, n = 280) => {
+  s = String(s || '').trim(); if (s.length <= n) return s;
+  // keep the hook (first line) and the question (last line); drop middle lines until it fits
+  const L = s.split(/\n+/).map(x => x.trim()).filter(Boolean);
+  if (L.length >= 2) {
+    const first = L[0], last = L[L.length - 1], mid = L.slice(1, -1);
+    for (let k = mid.length; k >= 0; k--) { const t = [first, ...mid.slice(0, k), last].join('\n\n'); if (t.length <= n) return t; }
+  }
+  return cutWords(s, n - 1);
+};
+
 export const FORMAT_NAMES = { tier: 'Tier list', curve: 'Bell curve', matrix: '2x2 graph', iceberg: 'Iceberg' };
 export const FORMAT_WORDS = { tier: 'tier', curve: 'curve', matrix: 'graph', iceberg: 'iceberg' };
 export const PROMPTS = { tier: tierListPrompt, curve: curvePrompt, matrix: matrixPrompt, iceberg: icebergPrompt };
@@ -33,7 +48,7 @@ export function shapeFormat(format, res) {
     return { levels: levels.slice(0, 6).map(l => ({ name: str(l.name, 26), items: l.items.map(x => str(x, 34)).filter(Boolean).slice(0, 5) })) };
   }
   if (!Array.isArray(res.tiers) || res.tiers.length < 3) return null;
-  return { tiers: res.tiers.map(t => ({ name: str(t.name, 30), note: str(t.note, 60), items: (t.items || []).map(x => str(x, 80)).slice(0, 8) })) };
+  return { tiers: res.tiers.map(t => ({ name: str(t.name, 30), note: str(t.note, 60), items: (t.items || []).map(tileText).slice(0, 8) })) };
 }
 
 // A topic can ask for its format in words: "... ranked S tier", "... iceberg", "... on a 2x2 graph", "... ranked by IQ".

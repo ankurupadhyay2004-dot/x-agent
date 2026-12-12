@@ -108,6 +108,7 @@ Check it like a smart, skeptical reader:
 - Is the hook specific and true to the content (right count, no exaggeration)?
 - Is the caption sharp, and does its opinion match the image?
 - Scroll-stop test: would a stranger scrolling X stop for this, save it or reply? Score it 1 to 10. Generic lists of the most obvious items, vague criteria, descriptive hooks ("Ranking X by Y") and items with no verdict score 6 or lower.
+- Length limits are hard: caption at most 240 characters in total; each tier-list item name at most 26 characters and each verdict at most 30 characters (short and punchy, never a full sentence).
 - For a tier list, does every item carry a short, punchy verdict after " | " that teaches something (e.g. "📘 Atomic Habits | Read ch. 1-4, skip the rest")?
 If it is good and scores 7 or more, return {"ok": true, "score": the score}. Otherwise rewrite it until it would score 8 or more (sharper hook, bolder defensible placements, a lesser-known gem, punchier verdicts), and return the corrected post as the same JSON shape with every field plus "score", and nothing else.`;
 }

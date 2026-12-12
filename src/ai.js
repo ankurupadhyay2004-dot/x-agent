@@ -7,15 +7,20 @@ export class AI {
     this.key = env.GEMINI_API_KEY;
     this.models = cfg.gemini_models || ['gemini-flash-latest'];
   }
-  async generate(prompt, { search = false, json = true, system } = {}) {
+  async generate(prompt, { search = false, json = true, system, images = [] } = {}) {
     let lastErr;
     for (let i = 0; i < this.models.length; i++) {
       for (let t = 0; t < (i === 0 ? 2 : 1); t++) {
-        try { return await this.#once(this.models[i], prompt, { search, json, system }); }
+        try { return await this.#once(this.models[i], prompt, { search, json, system, images }); }
         catch (e) {
           if (i > 0 && e.status === 404) break;
           lastErr = e;
           const busy = e.status === 429 || (e.status >= 500 && e.status <= 504);
+          // Web search needs a paid Gemini key. On a free key, write without it and flag it.
+          if (search && !busy && e.status >= 400 && e.status < 500) {
+            const r = await this.generate(prompt + '\nNo web search is available: do not include exact prices; name only well-known items you are sure exist.', { json, system, images });
+            return { ...r, _noSearch: true };
+          }
           if (!busy) throw e;
           if (e.status === 429) break;
           if (t === 0) await sleep(1500);
@@ -24,8 +29,8 @@ export class AI {
     }
     throw lastErr;
   }
-  async #once(model, prompt, { search, json, system }) {
-    const body = { contents: [{ role: 'user', parts: [{ text: prompt }] }] };
+  async #once(model, prompt, { search, json, system, images = [] }) {
+    const body = { contents: [{ role: 'user', parts: [{ text: prompt }, ...images.map(im => ({ inlineData: { mimeType: im.mimeType, data: im.data } }))] }] };
     if (system) body.systemInstruction = { parts: [{ text: system }] };
     // Search grounding and JSON mode can't always be combined, so with search we ask for JSON in plain text.
     if (search) body.tools = [{ google_search: {} }];
@@ -108,4 +113,13 @@ export function weeklyPrompt({ stats }) {
 ${JSON.stringify(stats)}
 Write a short, honest weekly report: what worked, what didn't, and 3 specific things to do next week (topics, hooks, timing). At most 120 words, plain text, no markdown symbols.
 Return ONLY JSON: {"report": "..."}`;
+}
+
+export function screenshotReplyPrompt({ cfg, text }) {
+  return `The account owner wants to reply to a post on X. ${text ? `The post text (or their note) is:\n\"\"\"${text}\"\"\"` : 'The post is in the attached screenshot; read it carefully, including who posted it.'}
+Write ONE reply for the owner to post.
+Voice: ${cfg.reply_voice}
+Rules: at most 200 characters. Same language as the post. Plain words. Add one fact, angle or sharp take the post missed. Don't repeat the post back. Don't start with "This". Don't mention AI. Don't promote anything. If the post is sensitive (death, tragedy, politics, religion, caste), or you cannot read it, reply with exactly: SKIP
+
+Return ONLY JSON: {"reply": "..."}`;
 }

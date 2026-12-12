@@ -15,8 +15,16 @@ export function loadEnv(file = path.join(ROOT, '.env')) {
     if (!(m[1] in process.env)) process.env[m[1]] = v;
   }
 }
+// config.json ships with the code; put your own changes in config.local.json (kept when you update).
 export function loadConfig(file = path.join(ROOT, 'config.json')) {
-  return JSON.parse(fs.readFileSync(file, 'utf8'));
+  const cfg = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const local = file.replace(/config\.json$/, 'config.local.json');
+  if (local !== file && fs.existsSync(local)) {
+    const merge = (a, b) => { for (const [k, v] of Object.entries(b)) a[k] = v && typeof v === 'object' && !Array.isArray(v) && a[k] && typeof a[k] === 'object' ? merge({ ...a[k] }, v) : v; return a; };
+    merge(cfg, JSON.parse(fs.readFileSync(local, 'utf8')));
+  }
+  if (process.env.AGENT_MODE) cfg.mode = process.env.AGENT_MODE;
+  return cfg;
 }
 
 /* ---------- logging ---------- */

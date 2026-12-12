@@ -8,7 +8,9 @@ import { Agent } from './agent.js';
 loadEnv();
 const cfg = loadConfig();
 const oauth1 = ['X_API_KEY', 'X_API_SECRET', 'X_ACCESS_TOKEN', 'X_ACCESS_SECRET'].every(k => process.env[k]);
-const need = [...(oauth1 ? [] : ['X_CLIENT_ID', 'X_CLIENT_SECRET', 'X_REDIRECT_URI']), 'X_BEARER_TOKEN', 'GEMINI_API_KEY', 'TELEGRAM_BOT_TOKEN'];
+const manual = (cfg.mode || 'manual') !== 'api';
+// Manual mode needs no X keys at all: you post the finished posts yourself.
+const need = [...(manual ? [] : [...(oauth1 ? [] : ['X_CLIENT_ID', 'X_CLIENT_SECRET', 'X_REDIRECT_URI']), 'X_BEARER_TOKEN']), 'GEMINI_API_KEY', 'TELEGRAM_BOT_TOKEN'];
 const missing = need.filter(k => !process.env[k]);
 if (missing.length) {
   console.error(`Missing in .env: ${missing.join(', ')}\nCopy .env.example to .env and fill it in (see README).`);

@@ -30,7 +30,7 @@ check('OAuth 1.0a signature matches the documented example', () => {
 const mock = await startMock();
 const OWNER = '555';
 const env = { X_API_BASE: mock.base, X_AUTH_BASE: mock.base, X_CLIENT_ID: 'cid', X_CLIENT_SECRET: 'csec', X_REDIRECT_URI: 'https://example.github.io/x-agent/callback.html', X_BEARER_TOKEN: 'b', GEMINI_API_KEY: 'g', GEMINI_API_BASE: mock.base, TELEGRAM_API_BASE: mock.base, TELEGRAM_BOT_TOKEN: 'tok', TELEGRAM_OWNER_ID: OWNER };
-const cfg = { ...loadConfig(), post_times: ['10:30', '13:00'], drafts_at: '07:00', trends: { enabled: true, at: '08:00' }, weekly_report: { enabled: true, day: 'Saturday', at: '09:00' } };
+const cfg = { ...loadConfig(), mode: 'api', post_times: ['10:30', '13:00'], drafts_at: '07:00', trends: { enabled: true, at: '08:00' }, weekly_report: { enabled: true, day: 'Saturday', at: '09:00' } };
 let fakeNow = new Date('2026-12-12T04:30:00Z'); // 10:00 AM in India, a Saturday
 const store = new Store(path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'xagent-')), 'state.json'));
 store.data.watch = ['bigaccount'];
@@ -191,6 +191,58 @@ check('budget cap warns you and pauses live alerts', () => { assert.ok(!agent.un
 
 agent.stop();
 await new Promise(r => setTimeout(r, 700)); // let the agent's poll loop finish
+
+// 16b) MANUAL MODE: no X API at all. The bot sends finished posts; you post them on X.
+{
+  const mcfg = { ...loadConfig(), mode: 'manual', post_times: ['10:30', '13:00'], drafts_at: '07:00', trends: { enabled: false }, weekly_report: { enabled: true, day: 'Saturday', at: '09:00' } };
+  let mNow = new Date('2026-12-12T04:30:00Z');
+  const mstore = new Store(path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'xagent-m-')), 'state.json'));
+  const menv = { GEMINI_API_KEY: 'g', GEMINI_API_BASE: mock.base, TELEGRAM_API_BASE: mock.base, TELEGRAM_BOT_TOKEN: 'tok', TELEGRAM_OWNER_ID: OWNER };
+  const m = new Agent({ cfg: mcfg, store: mstore, x: new XClient(menv), tg: new Telegram(menv), ai: new AI(menv, mcfg), render: d => renderTierList(d, { executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome' }), now: () => mNow });
+  const xCallsBefore = mock.log.filter(l => l.path.startsWith('/2/')).length;
+  const sentBefore = sent().length;
+  const mSent = () => sent().slice(sentBefore);
+  const mIdle = () => waitFor(() => m.jobs.size === 0, 20000);
+  const mcb = (data, messageId = 1) => m.onButton({ id: 'cb' + Math.random(), from: { id: +OWNER }, message: { message_id: messageId }, data });
+
+  await m.tick(); await new Promise(r => setTimeout(r, 200)); await mIdle();
+  const mPhotos = mSent().filter(x => x.method === 'sendPhoto');
+  check('manual: morning drafts arrive with images and no Approve / Post now buttons', () => { assert.equal(mPhotos.length, 2); const b = mPhotos[0].buttons.flat().map(x => x.text).join('|'); assert.ok(b.includes('Send it ready to post now') && b.includes('New version')); assert.ok(!b.includes('Approve') && !b.includes('Post now')); assert.ok(mPhotos[0].text.includes("I'll send it ready to post at")); });
+
+  mNow = new Date('2026-12-12T05:01:00Z'); // 10:31
+  await m.tick(); await mIdle();
+  const ready = mSent().filter(x => x.method === 'sendPhoto' && (x.text || '').startsWith('⏰ Time to post'));
+  const d1 = Object.values(mstore.data.drafts).sort((a, b) => a.slot.localeCompare(b.slot))[0];
+  check('manual: at its time the post arrives ready to post, with Open X, I posted it and snooze', () => { assert.equal(ready.length, 1); const b = ready[0].buttons.flat(); assert.ok(b[0].url.startsWith('https://x.com/intent/tweet?text=')); assert.ok(b.some(x => x.callback_data === `h:${d1.id}`)); assert.ok(b.some(x => x.callback_data === `z:${d1.id}`)); });
+  check('manual: the post text also comes as tap-to-copy', () => assert.ok(mSent().some(x => x.parse_mode === 'HTML' && (x.text || '').startsWith('<code>') && x.text.includes('What would you move?'))));
+  check('manual: the 13:00 post is not sent early', () => assert.equal(Object.values(mstore.data.drafts).filter(d => d.status === 'ready').length, 1));
+
+  await mcb(`z:${d1.id}`); mNow = new Date('2026-12-12T05:32:00Z'); await m.tick(); await mIdle();
+  check('manual: "30 min later" sends it again after 30 minutes', () => assert.equal(mSent().filter(x => (x.text || '').startsWith('⏰ Time to post')).length, 2));
+
+  await mcb(`h:${d1.id}`);
+  check('manual: "I posted it" marks it posted', () => { assert.equal(mstore.data.drafts[d1.id].status, 'posted_by_hand'); assert.ok(mstore.data.drafts[d1.id].postedAt); });
+
+  mNow = new Date('2026-12-13T06:00:00Z'); await m.tick(); await mIdle();
+  const ask = mSent().find(x => (x.text || '').startsWith('How did this one do on X?'));
+  check('manual: a day later it asks how the post did', () => { assert.ok(ask); assert.deepEqual(ask.buttons[0].map(b => b.callback_data), [`rt:${d1.id}:3`, `rt:${d1.id}:2`, `rt:${d1.id}:1`]); });
+  await mcb(`rt:${d1.id}:3`);
+  check('manual: your rating feeds the topic learning', () => { const lb = m.topics.leaderboard(); assert.equal(lb[0][0], d1.family); assert.equal(lb[0][1].avg, 3); });
+
+  await m.onUpdate({ message: { message_id: 9, from: { id: +OWNER }, chat: { id: +OWNER }, photo: [{ file_id: 'small' }, { file_id: 'big' }] } }); await mIdle();
+  check('manual: a screenshot gets a reply written from the image', () => { assert.ok(mock.log.some(l => l.path.includes('/getFile'))); assert.ok(mSent().some(x => (x.text || '').includes('Screens lie less than captions'))); });
+  await m.onUpdate({ message: { message_id: 10, from: { id: +OWNER }, chat: { id: +OWNER }, text: 'Top 10 habits that made me rich' } }); await mIdle();
+  check('manual: pasted post text gets a reply too', () => assert.ok(mSent().some(x => (x.text || '').includes('Living by the ranking'))));
+  await m.onUpdate({ message: { message_id: 11, from: { id: +OWNER }, chat: { id: +OWNER }, text: 'https://x.com/someone/status/123' } }); await mIdle();
+  check('manual: an X link alone is not opened (no scraping); it asks for a screenshot', () => assert.ok(mSent().some(x => (x.text || '').startsWith("I can't open X links"))));
+
+  await m.onUpdate({ message: { message_id: 12, from: { id: +OWNER }, chat: { id: +OWNER }, text: '/watch @someone' } });
+  check('manual: /watch explains the bell alerts instead of paying for the X API', () => assert.ok(mSent().some(x => (x.text || '').startsWith("In manual mode I don't watch accounts"))));
+  await m.sendWeekly();
+  check('manual: weekly report works without X', () => assert.ok(mSent().some(x => (x.text || '').startsWith('Weekly report\nPosts made:'))));
+  check('manual: no X API calls at all', () => assert.equal(mock.log.filter(l => l.path.startsWith('/2/')).length, xCallsBefore));
+  m.stop();
+}
 
 // 17) Claiming the bot with the setup link (no need to look up your Telegram id)
 let claimed = null;

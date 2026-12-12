@@ -4,7 +4,9 @@ import { log, warn, sleep } from './util.js';
 export class Telegram {
   // ownerStore: { get(), set(id) } keeps the owner claimed with the setup link (t.me/<bot>?start=<TELEGRAM_CLAIM_CODE>)
   constructor(env, { ownerStore } = {}) {
-    this.base = `${(env.TELEGRAM_API_BASE || 'https://api.telegram.org').replace(/\/$/, '')}/bot${env.TELEGRAM_BOT_TOKEN}`;
+    const api = (env.TELEGRAM_API_BASE || 'https://api.telegram.org').replace(/\/$/, '');
+    this.base = `${api}/bot${env.TELEGRAM_BOT_TOKEN}`;
+    this.fileBase = `${api}/file/bot${env.TELEGRAM_BOT_TOKEN}`;
     this.envOwner = env.TELEGRAM_OWNER_ID ? String(env.TELEGRAM_OWNER_ID) : '';
     this.claimCode = env.TELEGRAM_CLAIM_CODE || '';
     this.ownerStore = ownerStore || { get: () => this._o, set: v => { this._o = v; } };
@@ -21,6 +23,16 @@ export class Telegram {
   }
   text(chatId, text, buttons) {
     return this.call('sendMessage', { chat_id: chatId || this.owner, text: text.slice(0, 4000), disable_web_page_preview: true, reply_markup: buttons ? { inline_keyboard: buttons } : undefined });
+  }
+  html(chatId, html, buttons) {
+    return this.call('sendMessage', { chat_id: chatId || this.owner, text: html.slice(0, 4000), parse_mode: 'HTML', disable_web_page_preview: true, reply_markup: buttons ? { inline_keyboard: buttons } : undefined });
+  }
+  // Download a file you sent to the bot (for example a screenshot).
+  async download(fileId) {
+    const f = await this.call('getFile', { file_id: fileId });
+    const res = await fetch(`${this.fileBase}/${f.file_path}`);
+    if (!res.ok) throw new Error(`Telegram file download failed (${res.status})`);
+    return Buffer.from(await res.arrayBuffer());
   }
   photo(chatId, png, caption, buttons) {
     const form = new FormData();
@@ -48,7 +60,7 @@ export class Telegram {
             const txt = (u.message?.text || '').trim();
             if (this.claimCode && txt === `/start ${this.claimCode}`) {
               this.ownerStore.set(from);
-              await this.text(chat, 'Done: this bot now answers only you. Next, connect your X account: send /connect.');
+              await this.text(chat, 'Done: this bot now answers only you. Send /help to see what I can do.');
             } else if (u.message) {
               await this.text(chat, this.claimCode ? 'Open the setup link the installer printed to claim this bot.' : `Your Telegram user id is ${from}. Put it in .env as TELEGRAM_OWNER_ID and restart the agent.`);
             }

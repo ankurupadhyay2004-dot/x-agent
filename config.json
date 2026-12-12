@@ -1,4 +1,6 @@
 {
+  "mode": "manual",
+  "manual": { "ask_rating_after_hours": 24 },
   "timezone": "Asia/Kolkata",
   "handle": "@ankur_upadhyay_",
   "audience": "a mass audience in India and worldwide who read English, mostly 18 to 35, on phones",

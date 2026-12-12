@@ -26,6 +26,7 @@ export function startMock() {
     log.push({ method: req.method, path: p, query: Object.fromEntries(url.searchParams), body, headers: req.headers, rawLen: raw.length, multipart: ct.includes('multipart') });
 
     /* ---------- Telegram ---------- */
+    if (p.startsWith('/file/bot')) { res.writeHead(200, { 'Content-Type': 'image/jpeg' }); return res.end(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3])); }
     if (p.startsWith('/bot')) {
       const method = p.split('/').pop();
       if (method === 'getUpdates') {
@@ -35,11 +36,12 @@ export function startMock() {
       }
       if (method === 'sendMessage' || method === 'sendPhoto') {
         const entry = { method, id: ++msgId, multipart: ct.includes('multipart'), bytes: raw.length };
-        if (body) Object.assign(entry, { text: body.text, buttons: body.reply_markup?.inline_keyboard });
+        if (body) Object.assign(entry, { text: body.text, buttons: body.reply_markup?.inline_keyboard, parse_mode: body.parse_mode });
         else { const s = raw.toString('latin1'); const cap = s.match(/name="caption"\r\n\r\n([\s\S]*?)\r\n--/); const kb = s.match(/name="reply_markup"\r\n\r\n([\s\S]*?)\r\n--/); entry.text = cap ? Buffer.from(cap[1], 'latin1').toString('utf8') : ''; entry.buttons = kb ? JSON.parse(Buffer.from(kb[1], 'latin1').toString('utf8')).inline_keyboard : null; entry.hasPng = s.includes('\x89PNG'); }
         tgSent.push(entry);
         return json(res, 200, { ok: true, result: { message_id: entry.id } });
       }
+      if (method === 'getFile') return json(res, 200, { ok: true, result: { file_id: body.file_id, file_path: 'photos/shot.jpg' } });
       if (method === 'editMessageReplyMarkup') { tgSent.push({ method, id: body.message_id, buttons: body.reply_markup?.inline_keyboard }); return json(res, 200, { ok: true, result: true }); }
       if (method === 'answerCallbackQuery') return json(res, 200, { ok: true, result: true });
       return json(res, 404, { ok: false, description: 'unknown method ' + method });
@@ -66,6 +68,7 @@ export function startMock() {
           { name: 'Solid', note: 'good picks', items: ['Item D', 'Item E', 'Item F'] },
           { name: 'Okay', note: 'if on sale', items: ['Item G', 'Item H', 'Item I'] },
           { name: 'Skip', note: 'not worth it', items: ['Item J', 'Item K', 'Item L'] }], question: 'What would you move?', check: 'Check prices on Amazon' };
+      } else if (prompt.includes('wants to reply to a post on X')) { const img = body.contents[0].parts.find(x => x.inlineData); out = { reply: img ? 'Screens lie less than captions. The real cost is in the bottom row.' : 'Ranking is easy. Living by the ranking is the hard part.' };
       } else if (prompt.includes('mentioned the account owner')) out = { reply: 'Glad it helped. The bottom row is where most people lose years.' };
       else if (prompt.includes('Write ONE reply to this X post')) out = { reply: 'Most people rank tools. Few rank their own attention.' };
       else if (prompt.includes('post ideas')) out = { ideas: [{ topic: 'best earbuds under 3000', why: 'sale season' }, { topic: 'habits of toppers', why: 'exam results week' }] };

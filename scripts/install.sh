@@ -27,14 +27,20 @@ npx playwright install --with-deps chromium
 if [ ! -f .env ]; then
   echo "4/5 Your keys. Paste each one and press Enter. Secrets are not shown while you paste."
   ask() { local v; if [ "$2" = secret ]; then read -r -s -p "$1: " v < /dev/tty; echo > /dev/tty; else read -r -p "$1: " v < /dev/tty; fi; printf '%s' "$v"; }
-  CID=$(ask "X Client ID" plain)
-  CSEC=$(ask "X Client Secret" secret)
-  BEARER=$(ask "X Bearer Token" secret)
+  MODE=manual; CID=""; CSEC=""; BEARER=""
+  USEAPI=$(ask "Post through the paid X API? Most people answer n: the bot sends you finished posts and you post them yourself. [y/N]" plain)
+  case "$USEAPI" in y|Y|yes|YES) MODE=api ;; esac
+  if [ "$MODE" = api ]; then
+    CID=$(ask "X Client ID" plain)
+    CSEC=$(ask "X Client Secret" secret)
+    BEARER=$(ask "X Bearer Token" secret)
+  fi
   GEM=$(ask "Gemini API key" secret)
   TGT=$(ask "Telegram bot token (from @BotFather)" secret)
   CLAIM=$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')
   umask 077
   cat > .env <<ENV
+AGENT_MODE=$MODE
 X_CLIENT_ID=$CID
 X_CLIENT_SECRET=$CSEC
 X_REDIRECT_URI=$REDIRECT
@@ -79,7 +85,7 @@ echo "Done. The agent is running."
 if [ -n "$BOT" ] && [ -n "$CLAIM" ]; then
   echo "Next: open this link on your phone and tap Start, so the bot answers only you:"
   echo "  https://t.me/$BOT?start=$CLAIM"
-  echo "Then send /connect to the bot to link your X account."
+  if grep -q '^AGENT_MODE=api' .env; then echo "Then send /connect to the bot to link your X account."; else echo "Then send /help to the bot. Your first posts arrive at the next morning's draft time."; fi
 else
   echo "The Telegram token did not work. Fix it with:  nano $DIR/.env   then:  $SUDO systemctl restart x-agent"
 fi

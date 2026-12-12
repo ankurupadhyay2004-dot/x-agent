@@ -1,19 +1,31 @@
 # X Agent
 
-An open-source agent that runs your X (Twitter) account with you, from Telegram.
+An open-source agent that makes your X (Twitter) posts and sends them to you on Telegram.
+
+## Two modes
+
+- **Manual (default, no X costs):** the agent makes the posts and sends them to Telegram at their time, ready to post. You post them on X yourself in about 20 seconds. No X developer keys or X API credit needed.
+- **API:** the agent also posts for you, watches accounts and handles mentions through the paid X API. Set `AGENT_MODE=api` in `.env`.
+
+## What it does (both modes)
 
 - **Writes 5 tier-list posts a day on any comparison people love to argue about** (study methods, cities, apps, snacks, careers, inventions, gadgets under a budget…) and draws the image for each one.
-- **Learns what works:** a day after each post it reads the post's numbers and scores its topic family by bookmarks + replies per 1,000 views. About 70% of new posts come from the best families and 30% test new ones.
+- **Morning preview:** at 7:00 you get the day's drafts with New version, Edit text and Skip buttons.
+- **Ready to post at each time slot (manual):** the image, the text as tap-to-copy, an **Open X with the text** button, **I posted it**, and **30 min later**.
+- **Replies for you (manual):** send the bot a screenshot of any X post (or paste its text) and it writes a reply in your voice. Turn on the bell 🔔 on big accounts in the X app to get alerted when they post.
+- **Learns what works:** in manual mode it asks a day after each post how it did (Great / Okay / Flop); in API mode it reads the post's numbers. About 70% of new posts come from the best topic families and 30% test new ones.
 - **Keeps a bank of ideas** that the AI refills when it runs low. Add your own with `/idea`; yours go first.
 - **Never posts no-go topics:** politics, religion or caste, ranking groups of people, crypto or stock picks, medical claims, war and tragedies.
-- **Sends every post to Telegram first.** Tap Approve, Post now, New version, Edit text or Skip. Approved posts go out at their time slot.
-- **Fast replies:** watches the accounts you choose. Seconds after one of them posts, you get the post plus a reply in your voice and a **Reply on X** button that opens X with the reply already written. You tap Post.
-- **Mentions:** when someone mentions you, it drafts a reply; tap Approve and it replies for you. After X approves your AI reply bot, set `mentions.auto_reply` to `true` and it replies on its own.
-- **Daily ideas** from what's trending. X bans automated posts about trending topics, so these come as post-it-yourself drafts with a button that opens X with the text.
-- **Weekly growth report** with the best topic families.
+- **Daily trending ideas** and a **weekly report**.
+
+## API mode extras
+
+- Posts approved drafts at their time slot.
+- **Fast replies:** watches the accounts you choose and sends you each new post with a reply and a **Reply on X** button.
+- **Mentions:** drafts a reply to each mention; tap Approve and it replies. After X approves your AI reply bot, set `mentions.auto_reply` to `true`.
 - **Budget cap** so X API costs can never run away.
 
-## What X allows (and why replies need your tap)
+## What X allows (API mode)
 
 - Since February 2026, X only accepts an API reply when the original author has @mentioned you or quoted your post. So the agent can reply to your mentions itself, but replies to other people's posts must be posted by you. The agent does everything up to that last tap.
 - X permanently suspends accounts that use scraping or browser automation. This agent only uses the official API.
@@ -22,6 +34,10 @@ An open-source agent that runs your X (Twitter) account with you, from Telegram.
 - X bans automated posts about trending topics, so trend ideas are posted by you.
 
 ## What it costs
+
+**Manual mode:** a small always-on server (about $5 to $7 a month, or your own computer while it is on) and Gemini (free tier works; a paid key adds web research for product and price topics, usually a few dollars a month). No X API costs.
+
+**API mode** adds X API charges:
 
 | Thing | Price | Typical month |
 | --- | --- | --- |
@@ -34,9 +50,20 @@ An open-source agent that runs your X (Twitter) account with you, from Telegram.
 
 X prices change; check console.x.com. The daily cap in `config.json` (`budget.daily_usd_cap`, default $2) pauses the live feed when reached. Watch fewer, more relevant accounts to spend less.
 
-## Setup (about 30 minutes)
+## Setup (about 20 minutes)
 
-### 1. X developer app
+### Manual mode
+1. **Telegram bot:** in Telegram, message **@BotFather**, send `/newbot`, pick a name and a username ending in `bot`. Keep the token.
+2. **Gemini key:** get one at **aistudio.google.com/apikey**.
+3. **Server:** rent a small Ubuntu 24.04 server with 2 GB of RAM (for example Hetzner Cloud) and sign in from your computer's terminal: `ssh root@<server ip>`. Run:
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/ankurupadhyay2004-dot/x-agent/main/scripts/install.sh | bash
+   ```
+   Answer `n` to the X API question and paste your Gemini key and bot token.
+4. Open the link it prints (`t.me/<your bot>?start=…`) on your phone and tap **Start**. Done: drafts arrive at 7:00 and each post arrives ready at its time.
+
+### API mode
+#### 1. X developer app
 1. At **console.x.com**, open **Apps** and your app. Under **Settings > User authentication settings** choose **Read and write**, type **Web app, automated app or bot**, and set the callback URL to your copy of `callback.html` (for example `https://<you>.github.io/x-agent/callback.html`).
 2. Copy the **OAuth 2.0 Client ID and Client Secret** shown when you save (use **Regenerate** if you missed them).
 3. Under **Keys & Tokens**, **Generate** the **Bearer Token** (used for the live feed).
@@ -44,19 +71,19 @@ X prices change; check console.x.com. The daily cap in `config.json` (`budget.da
 
 X apps created on or after 1 December 2026 cannot use OAuth 1.0a keys, so this agent signs in with OAuth 2.0: you tap Authorize once from Telegram (`/connect`) and it refreshes its token by itself. Older apps can still put OAuth 1.0a keys in `.env` instead.
 
-### 2. Telegram bot
+#### 2. Telegram bot
 In Telegram, message **@BotFather**, send `/newbot`, pick a name and a username ending in `bot`. Keep the token it gives you.
 
-### 3. Gemini key
+#### 3. Gemini key
 Get a key at **aistudio.google.com/apikey**. Turn on billing if you want web research for product and price topics.
 
-### 4. Server (one command)
+#### 4. Server (one command)
 1. Rent a small Ubuntu 24.04 server with 2 GB of RAM (for example Hetzner Cloud). Sign in to it from your computer's terminal: `ssh root@<server ip>`.
 2. Run:
    ```bash
    curl -fsSL https://raw.githubusercontent.com/ankurupadhyay2004-dot/x-agent/main/scripts/install.sh | bash
    ```
-   It installs everything, asks you to paste your keys, and starts the agent as a service.
+   Answer `y` to the X API question. It installs everything, asks you to paste your keys, and starts the agent as a service.
 3. Open the link it prints (`t.me/<your bot>?start=…`) on your phone and tap **Start**. The bot now answers only you.
 4. Send `/connect` to the bot, tap **Authorize on X**, approve, copy the `/code …` line the page shows and send it to the bot.
 5. Send `/watch @account1 @account2` with the accounts you want fast replies on.
@@ -89,6 +116,7 @@ Web research for product and price topics uses Google Search through Gemini, whi
 - `post_times`: when approved posts go out (in `timezone`).
 - `drafts_at`: when the day's drafts are made.
 - `topics.families`: a guide for the idea bank, not a limit. `topics.criteria`: ways to rank things. `topics.no_go`: subjects it never posts. `topics.explore_share`: share of posts that test new families (0.3).
+- `mode`: `manual` or `api` (or set `AGENT_MODE` in `.env`). Put your own setting changes in `config.local.json`; they are kept when you update.
 - `watch.keywords`: optional words such as `["ranking", "best"]`; only watched posts containing one of them are delivered and billed.
 - `mentions.auto_reply`: `false` until X approves your AI reply bot.
 - `reply_voice`: how your replies should sound.

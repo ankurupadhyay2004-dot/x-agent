@@ -106,9 +106,19 @@ Web research for product and price topics uses Google Search through Gemini, whi
 | `/today` | Today's posts and their status |
 | `/watch @a @b` / `/unwatch @a` / `/list` | Accounts for fast replies |
 | `/ideas` | Trending post ideas, each with a button to draft it |
+| `/scout` | Check today's trends now and queue the best tier-list ideas |
+| Screenshot captioned `trends` | Reads X's Trending tab from your screenshot and queues ideas from it |
 | `/report` | Weekly report now |
 | `/spend` | Today's X spend |
 | `/pause` / `/resume` | Stop or restart posting and alerts |
+
+## Trend scout
+
+Every morning at 6:30 (before the 7:00 drafts) the bot reads Google Trends' public "Trending now" feeds for India and the US, drops anything on the no-go list (politics, tragedies, people's private lives and so on), and turns the best trends into 2 tier-list ideas. They go into the queue right after your own `/idea` topics, and you get a short silent report of what's hot and what it left out.
+
+X's own trends need the paid X API, and scraping X is against its rules, so the scout doesn't read X directly. To use what's trending on X itself, take a screenshot of X's Explore or Trending tab and send it to the bot with the caption `trends`.
+
+Settings: `scout` in `config.json` (`at`, `geos`, `ideas_per_day`, `silent`).
 
 ## Settings (`config.json`)
 

@@ -21,8 +21,8 @@ export class Telegram {
     if (!data.ok) throw new Error(`Telegram ${method} failed: ${data.description || res.status}`);
     return data.result;
   }
-  text(chatId, text, buttons) {
-    return this.call('sendMessage', { chat_id: chatId || this.owner, text: text.slice(0, 4000), disable_web_page_preview: true, reply_markup: buttons ? { inline_keyboard: buttons } : undefined });
+  text(chatId, text, buttons, { silent = false } = {}) {
+    return this.call('sendMessage', { chat_id: chatId || this.owner, text: text.slice(0, 4000), disable_web_page_preview: true, disable_notification: silent || undefined, reply_markup: buttons ? { inline_keyboard: buttons } : undefined });
   }
   html(chatId, html, buttons) {
     return this.call('sendMessage', { chat_id: chatId || this.owner, text: html.slice(0, 4000), parse_mode: 'HTML', disable_web_page_preview: true, reply_markup: buttons ? { inline_keyboard: buttons } : undefined });
@@ -58,7 +58,7 @@ export class Telegram {
           const chat = String((u.message || u.callback_query?.message)?.chat?.id || '');
           if (!this.owner) {
             const txt = (u.message?.text || '').trim();
-            if (this.claimCode && txt === `/start ${this.claimCode}`) {
+            if (this.claimCode && (txt.replace(/\s+/g, ' ').trim() === `/start ${this.claimCode}` || txt.trim() === this.claimCode)) {
               this.ownerStore.set(from);
               await this.text(chat, 'Done: this bot now answers only you. Send /help to see what I can do.');
             } else if (u.message) {

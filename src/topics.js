@@ -56,7 +56,7 @@ export class Topics {
       const topic = String(i.topic || '').trim().slice(0, 120);
       if (!topic || isBlocked(topic) || seen.has(topic.toLowerCase())) continue;
       seen.add(topic.toLowerCase());
-      added.push({ topic, family: String(i.family || 'Wildcard').slice(0, 60), criterion: String(i.criterion || '').slice(0, 80), research: !!i.research, status: 'fresh', addedAt: Date.now(), mine: !!i.mine });
+      added.push({ topic, family: String(i.family || 'Wildcard').slice(0, 60), criterion: String(i.criterion || '').slice(0, 80), research: !!i.research, status: 'fresh', addedAt: Date.now(), mine: !!i.mine, ...(i.scout ? { scout: true, trend: String(i.trend || '').slice(0, 60) } : {}) });
     }
     if (front) this.S.bank = [...added, ...this.bank()]; else this.bank().push(...added);
     // keep the bank from growing forever: drop the oldest used ideas
@@ -75,12 +75,15 @@ export class Topics {
     return this.add(out?.ideas || []);
   }
 
-  // Pick the next topic: your own ideas first, then ~70% from the families that score best, ~30% tests.
+  // Pick the next topic: your own ideas first, then fresh trend-scout ideas, then ~70% from the families that score best, ~30% tests.
   pick() {
     const fresh = this.fresh();
     if (!fresh.length) return null;
     const mine = fresh.find(t => t.mine);
     if (mine) return mine;
+    // then today's trend-scout ideas, while they are still timely (2 days)
+    const hot = fresh.find(t => t.scout && Date.now() - (t.addedAt || 0) < 48 * 3600000);
+    if (hot) return hot;
     const drafts = Object.values(this.S.drafts).sort((a, b) => b.createdAt - a.createdAt);
     const lastFam = drafts[0]?.family;
     let pool = fresh.filter(t => t.family !== lastFam);

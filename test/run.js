@@ -10,6 +10,7 @@ import { AI } from '../src/ai.js';
 import { Agent } from '../src/agent.js';
 import { renderTierList } from '../src/render.js';
 import { Store, loadConfig } from '../src/util.js';
+import { Scout, parseTrendsRss } from '../src/scout.js';
 
 const results = [];
 const check = (name, fn) => { try { fn(); results.push(['PASS', name]); } catch (e) { results.push(['FAIL', name, e.message]); } };
@@ -30,7 +31,7 @@ check('OAuth 1.0a signature matches the documented example', () => {
 const mock = await startMock();
 const OWNER = '555';
 const env = { X_API_BASE: mock.base, X_AUTH_BASE: mock.base, X_CLIENT_ID: 'cid', X_CLIENT_SECRET: 'csec', X_REDIRECT_URI: 'https://example.github.io/x-agent/callback.html', X_BEARER_TOKEN: 'b', GEMINI_API_KEY: 'g', GEMINI_API_BASE: mock.base, TELEGRAM_API_BASE: mock.base, TELEGRAM_BOT_TOKEN: 'tok', TELEGRAM_OWNER_ID: OWNER };
-const cfg = { ...loadConfig(), mode: 'api', post_times: ['10:30', '13:00'], drafts_at: '07:00', trends: { enabled: true, at: '08:00' }, weekly_report: { enabled: true, day: 'Saturday', at: '09:00' } };
+const cfg = { ...loadConfig(), mode: 'api', post_times: ['10:30', '13:00'], drafts_at: '07:00', trends: { enabled: true, at: '08:00' }, scout: { enabled: false }, weekly_report: { enabled: true, day: 'Saturday', at: '09:00' } };
 let fakeNow = new Date('2026-12-12T04:30:00Z'); // 10:00 AM in India, a Saturday
 const store = new Store(path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'xagent-')), 'state.json'));
 store.data.watch = ['bigaccount'];
@@ -194,7 +195,7 @@ await new Promise(r => setTimeout(r, 700)); // let the agent's poll loop finish
 
 // 16b) MANUAL MODE: no X API at all. The bot sends finished posts; you post them on X.
 {
-  const mcfg = { ...loadConfig(), mode: 'manual', post_times: ['10:30', '13:00'], drafts_at: '07:00', trends: { enabled: false }, weekly_report: { enabled: true, day: 'Saturday', at: '09:00' } };
+  const mcfg = { ...loadConfig(), mode: 'manual', post_times: ['10:30', '13:00'], drafts_at: '07:00', trends: { enabled: false }, scout: { enabled: false }, weekly_report: { enabled: true, day: 'Saturday', at: '09:00' } };
   let mNow = new Date('2026-12-12T04:30:00Z');
   const mstore = new Store(path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'xagent-m-')), 'state.json'));
   const menv = { GEMINI_API_KEY: 'g', GEMINI_API_BASE: mock.base, TELEGRAM_API_BASE: mock.base, TELEGRAM_BOT_TOKEN: 'tok', TELEGRAM_OWNER_ID: OWNER };
@@ -244,6 +245,48 @@ await new Promise(r => setTimeout(r, 700)); // let the agent's poll loop finish
   m.stop();
 }
 
+// 16c) TREND SCOUT: free trend sources -> safe tier-list ideas at the front of the queue
+{
+  check('scout: parses the Google Trends RSS feed (titles, searches, headlines)', () => {
+    const t = parseTrendsRss('<rss><channel><item><title>a &amp; b</title><ht:approx_traffic>10K+</ht:approx_traffic><ht:news_item_title><![CDATA[Big news]]></ht:news_item_title></item><item><title>c</title></item></channel></rss>');
+    assert.deepEqual(t, [{ term: 'a & b', traffic: '10K+', news: ['Big news'] }, { term: 'c', traffic: '', news: [] }]);
+  });
+  const scfg = { ...loadConfig(), mode: 'manual', post_times: ['10:30', '13:00'], drafts_at: '07:00', trends: { enabled: false }, weekly_report: { enabled: false }, scout: { enabled: true, at: '06:30', geos: ['IN', 'US'], ideas_per_day: 2, ideas_from_screenshot: 3, silent: true } };
+  let sNow = new Date('2026-12-13T01:01:00Z'); // 6:31 AM in India
+  const sstore = new Store(path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'xagent-s-')), 'state.json'));
+  const senv = { GEMINI_API_KEY: 'g', GEMINI_API_BASE: mock.base, TELEGRAM_API_BASE: mock.base, TELEGRAM_BOT_TOKEN: 'tok', TELEGRAM_OWNER_ID: OWNER };
+  const s = new Agent({ cfg: scfg, store: sstore, x: new XClient(senv), tg: new Telegram(senv), ai: new AI(senv, scfg), render: d => renderTierList(d, { executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome' }), now: () => sNow });
+  s.scout = new Scout(s, { TRENDS_BASE: mock.base });
+  const sentBefore = sent().length, logBefore = mock.log.length;
+  const sSent = () => sent().slice(sentBefore);
+  const sIdle = () => waitFor(() => s.jobs.size === 0, 20000);
+  s.topics.add([{ topic: 'Habits that change your life', family: 'Your idea', mine: true }], { front: true });
+
+  await s.tick(); await sIdle();
+  const feeds = mock.log.slice(logBefore).filter(l => l.path === '/trending/rss').map(l => l.query.geo);
+  const scoutAsk = mock.log.slice(logBefore).find(l => l.path.includes(':generateContent') && l.body.contents[0].parts[0].text.includes('TREND SCOUT'));
+  const report = sSent().find(x => (x.text || '').startsWith('🔭 Trend scout'));
+  check('scout: at 6:30 it reads Google Trends for India and the US', () => assert.deepEqual(feeds, ['IN', 'US']));
+  check('scout: the AI sees the trends with their headlines', () => { const p = scoutAsk.body.contents[0].parts[0].text; assert.ok(p.includes('india vs australia final (2M+ searches)') && p.includes('fans pack Ahmedabad') && p.includes('taylor swift tour')); });
+  const scouted = sstore.data.bank.filter(t => t.scout);
+  check('scout: safe ideas join the queue; a politics idea is dropped even if the AI suggests it', () => { assert.deepEqual(scouted.map(t => t.topic), ['Ranking cricket stadiums by match-day atmosphere', 'Ranking winter drinks by warmth']); assert.equal(scouted[0].trend, 'india vs australia final'); });
+  check('scout: you get a short report, sent silently, that names what it left out', () => { assert.ok(report); assert.ok(report.text.includes('Hot today: A cricket final and a cold wave') && report.text.includes('rides: india vs australia final') && report.text.includes('Left out on purpose: election results: politics')); assert.equal(mock.log.find(l => l.body?.text === report.text)?.body.disable_notification, true); });
+  check('scout: your own /idea topics still go first, then the scout ideas', () => { const a = s.topics.pick(); assert.equal(a.topic, 'Habits that change your life'); a.status = 'used'; assert.equal(s.topics.pick().topic, 'Ranking cricket stadiums by match-day atmosphere'); });
+  const askedBefore = mock.log.filter(l => l.path === '/trending/rss').length;
+  sNow = new Date('2026-12-13T05:00:00Z'); await s.tick(); await sIdle();
+  check('scout: runs once a day, not on every tick', () => assert.equal(mock.log.filter(l => l.path === '/trending/rss').length, askedBefore));
+
+  await s.onUpdate({ message: { message_id: 20, from: { id: +OWNER }, chat: { id: +OWNER }, caption: 'trends', photo: [{ file_id: 'small' }, { file_id: 'xtrends' }] } }); await sIdle();
+  const shotAsk = mock.log.filter(l => l.path.includes(':generateContent') && l.body.contents[0].parts[0].text.includes('TREND SCOUT')).at(-1);
+  check('scout: a screenshot captioned "trends" is read for X trends (not answered as a reply)', () => { assert.ok(shotAsk.body.contents[0].parts.some(x => x.inlineData)); assert.ok(shotAsk.body.contents[0].parts[0].text.includes("X's trending or Explore tab")); assert.ok(sstore.data.bank.some(t => t.topic === 'Ranking winter snacks by comfort' && t.scout)); assert.ok(sSent().some(x => (x.text || '').startsWith('🔭 Trend scout, from your screenshot'))); });
+
+  s.scout = new Scout(s, { TRENDS_BASE: mock.base }); s.cfg.scout = { ...s.cfg.scout, geos: ['XX'] };
+  const bankSize = sstore.data.bank.length;
+  await s.onUpdate({ message: { message_id: 21, from: { id: +OWNER }, chat: { id: +OWNER }, text: '/scout' } }); await sIdle();
+  check('scout: if the trend feed is down it says so and leaves your queue alone', () => { assert.ok(sSent().some(x => (x.text || '').startsWith("Trend scout: couldn't read today's trends"))); assert.equal(sstore.data.bank.length, bankSize); });
+  s.stop();
+}
+
 // 17) Claiming the bot with the setup link (no need to look up your Telegram id)
 let claimed = null;
 const tg2 = new Telegram({ ...env, TELEGRAM_OWNER_ID: '', TELEGRAM_CLAIM_CODE: 'abc123' }, { ownerStore: { get: () => claimed, set: v => { claimed = v; } } });
@@ -252,9 +295,9 @@ tg2.poll(() => {}, { shouldRun: () => run2 });
 msg('/start wrong', '777');
 await waitFor(() => sent().some(m => (m.text || '').startsWith('Open the setup link')));
 check('a wrong setup code does not claim the bot', () => assert.equal(claimed, null));
-msg('/start abc123', '777');
+msg('/start  abc123 ', '777');
 await waitFor(() => claimed === '777');
-check('the setup link makes you the only owner', () => { assert.equal(claimed, '777'); assert.equal(tg2.owner, '777'); });
+check('the setup link makes you the only owner (extra spaces are fine)', () => { assert.equal(claimed, '777'); assert.equal(tg2.owner, '777'); });
 msg('hi', '888');
 await waitFor(() => sent().filter(m => m.text === 'This is a private bot.').length >= 2);
 check('after claiming, strangers are ignored', () => assert.ok(sent().filter(m => m.text === 'This is a private bot.').length >= 2));

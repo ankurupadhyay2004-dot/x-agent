@@ -47,11 +47,31 @@ export function startMock() {
       return json(res, 404, { ok: false, description: 'unknown method ' + method });
     }
 
+    /* ---------- Google Trends RSS ---------- */
+    if (p === '/trending/rss') {
+      const geo = url.searchParams.get('geo');
+      if (geo === 'XX') { res.writeHead(500); return res.end('down'); }
+      const items = geo === 'US'
+        ? [['taylor swift tour', '200K+', ['Tour adds new dates']]]
+        : [['india vs australia final', '2M+', ['India reach the final &amp; fans pack Ahmedabad', 'Tickets sold out']], ['election results', '500K+', ['Counting begins']], ['cold wave delhi', '100K+', ['Delhi shivers at 4&#176;C']]];
+      res.writeHead(200, { 'Content-Type': 'application/rss+xml' });
+      return res.end(`<?xml version="1.0"?><rss xmlns:ht="https://trends.google.com/trending/rss"><channel><title>Daily Search Trends</title>${items.map(([t, n, news]) => `<item><title>${t}</title><ht:approx_traffic>${n}</ht:approx_traffic>${news.map(h => `<ht:news_item><ht:news_item_title><![CDATA[${h}]]></ht:news_item_title></ht:news_item>`).join('')}</item>`).join('')}</channel></rss>`);
+    }
+
     /* ---------- Gemini ---------- */
     if (p.includes(':generateContent')) {
       const prompt = body.contents[0].parts[0].text;
       let out;
-      if (prompt.includes('comparison ideas')) {
+      if (prompt.includes('TREND SCOUT')) {
+        const img = body.contents[0].parts.find(x => x.inlineData);
+        out = img
+          ? { summary: 'Winter and cricket all over X', ideas: [{ topic: 'Ranking winter snacks by comfort', family: 'Food and everyday life', criterion: 'comfort', trend: '#WinterIsHere' }], skipped: [] }
+          : { summary: 'A cricket final and a cold wave', ideas: [
+              { topic: 'Ranking cricket stadiums by match-day atmosphere', family: 'Places, cities and travel', criterion: 'atmosphere', trend: 'india vs australia final', research: false },
+              { topic: 'Ranking political memes by reach', family: 'Wildcard', criterion: 'reach', trend: 'election results' },
+              { topic: 'Ranking winter drinks by warmth', family: 'Food and everyday life', criterion: 'warmth', trend: 'cold wave delhi' }],
+            skipped: ['election results: politics'] };
+      } else if (prompt.includes('comparison ideas')) {
         bankCalls++;
         out = { ideas: [
           { topic: 'Ranking political parties by honesty', family: 'Wildcard', criterion: 'honesty', research: false },

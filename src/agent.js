@@ -5,6 +5,7 @@ import { tierListPrompt, replyPrompt, mentionReplyPrompt, trendsPrompt, weeklyPr
 import { replyIntent, postUrl } from './x.js';
 import { toCardData } from './render.js';
 import { Topics, isBlocked } from './topics.js';
+import { Scout } from './scout.js';
 
 const IMG_DIR = path.join(ROOT, 'data', 'images');
 const escHtml = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -19,6 +20,7 @@ export class Agent {
     this.budgetWarned = null;
     this.x.onCost = (kind, n) => this.cost(kind, n);
     this.topics = new Topics(this);
+    this.scout = new Scout(this);
     fs.mkdirSync(IMG_DIR, { recursive: true });
     if (!Array.isArray(this.store.data.watch)) this.store.data.watch = [...(cfg.watch?.accounts || [])].map(h => h.replace(/^@/, '').toLowerCase());
   }
@@ -90,6 +92,8 @@ export class Agent {
       const every = (this.cfg.mentions.check_every_minutes || 2) * 60000;
       if (!L.mentionsAt || this.now() - new Date(L.mentionsAt) >= every) { L.mentionsAt = this.now().toISOString(); this.save(); this.once('mentions', () => this.checkMentions()); }
     }
+    // trend scout: reads today's trends before the morning drafts and queues the best ideas
+    if (this.cfg.scout?.enabled && c.minutes >= toMin(this.cfg.scout.at) && L.scout !== c.date) { L.scout = c.date; this.save(); this.once('scout', () => this.scout.run()); }
     if (this.cfg.trends?.enabled && c.minutes >= toMin(this.cfg.trends.at) && L.trends !== c.date) { L.trends = c.date; this.save(); this.once('trends', () => this.sendTrends()); }
     const w = this.cfg.weekly_report;
     if ((xOK || this.manual) && w?.enabled && c.weekday === w.day && c.minutes >= toMin(w.at) && L.weekly !== c.date) { L.weekly = c.date; this.save(); this.once('weekly', () => this.sendWeekly()); }
@@ -354,6 +358,13 @@ export class Agent {
       { text: '🔥 Great', callback_data: `rt:${d.id}:3` }, { text: '👍 Okay', callback_data: `rt:${d.id}:2` }, { text: '👎 Flop', callback_data: `rt:${d.id}:1` }]]);
   }
   // Send a screenshot of any X post (or paste its text) and get a reply to post yourself.
+  async scoutScreenshot(photo) {
+    await this.tg.text(null, 'Reading the trends in your screenshot…');
+    const best = photo.at(-1);
+    const images = [{ mimeType: 'image/jpeg', data: (await this.tg.download(best.file_id)).toString('base64') }];
+    return this.scout.run({ images });
+  }
+
   async replyHelper({ text, photo }) {
     if (text && /https?:\/\/(x|twitter)\.com\//i.test(text) && text.trim().split(/\s+/).length === 1) {
       return this.tg.text(null, 'I can\'t open X links (X doesn\'t allow that without its paid API). Send a screenshot of the post or paste its text.');
@@ -413,7 +424,11 @@ export class Agent {
   }
   async onUpdate(u) {
     if (u.callback_query) return this.onButton(u.callback_query);
-    if (u.message?.photo) return this.once('help:' + shortId(), () => this.replyHelper({ photo: u.message.photo, text: u.message.caption || '' }));
+    if (u.message?.photo) {
+      // a screenshot captioned "trends" or "ideas" goes to the trend scout; any other screenshot gets a reply written for it
+      if (/\b(trend|trends|trending|ideas?|scout)\b/i.test(u.message.caption || '')) return this.once('scout-shot', () => this.scoutScreenshot(u.message.photo));
+      return this.once('help:' + shortId(), () => this.replyHelper({ photo: u.message.photo, text: u.message.caption || '' }));
+    }
     const text = (u.message?.text || '').trim();
     if (!text) return;
     if (this.S.awaitEdit && !text.startsWith('/')) {
@@ -429,13 +444,17 @@ export class Agent {
     switch (cmd.toLowerCase().replace(/@.*$/, '')) {
       case '/connect': return this.startConnect();
       case '/start': case '/help':
-        if (this.manual) return this.tg.text(null, `Manual mode: I make the posts, you post them on X.\n\n/new <topic> make a post now, e.g. /new ranking programming languages by job value\n/new make a post from the topic bank\n/idea <topic> add your own idea; it goes out next\n/today today's posts\n/topics which topics you rated best\n/ideas today's trending post ideas\n/report weekly report now\n/pause and /resume\n\nWant a reply to someone's post? Send me a screenshot of it (or paste its text).\n\n${this.statusText()}`);
-        return this.tg.text(null, `Commands:\n/connect link your X account (once)\n/new <topic> make a post now, e.g. /new ranking programming languages by job value\n/new make a post from the topic bank\n/idea <topic> add your own idea; it goes out next\n/topics what's working and how many ideas are left\n/today see today's posts\n/watch @a @b watch accounts for fast replies\n/unwatch @a stop watching\n/list watched accounts\n/ideas today's trending post ideas\n/report weekly report now\n/spend today's X spend\n/pause and /resume\n\n${this.statusText()}`);
+        if (this.manual) return this.tg.text(null, `Manual mode: I make the posts, you post them on X.\n\n/new <topic> make a post now, e.g. /new ranking programming languages by job value\n/new make a post from the topic bank\n/idea <topic> add your own idea; it goes out next\n/today today's posts\n/topics which topics you rated best\n/ideas today's trending post ideas\n/scout check today's trends now and queue the best ideas\n/report weekly report now\n/pause and /resume\n\nWant a reply to someone's post? Send me a screenshot of it (or paste its text).\nWant ideas from what's trending on X? Send a screenshot of X's Trending tab with the caption: trends\n\n${this.statusText()}`);
+        return this.tg.text(null, `Commands:\n/connect link your X account (once)\n/new <topic> make a post now, e.g. /new ranking programming languages by job value\n/new make a post from the topic bank\n/idea <topic> add your own idea; it goes out next\n/topics what's working and how many ideas are left\n/today see today's posts\n/watch @a @b watch accounts for fast replies\n/unwatch @a stop watching\n/list watched accounts\n/ideas today's trending post ideas\n/scout check today's trends now and queue the best ideas\n/report weekly report now\n/spend today's X spend\n/pause and /resume\n\n${this.statusText()}`);
       case '/new': {
         const { date, slot } = this.nextFreeSlot();
         if (arg && isBlocked(arg)) return this.tg.text(null, 'That touches a no-go topic (politics, religion, caste, crypto, medical, war). Pick another comparison.');
         await this.tg.text(null, `Making a post${arg ? ` about "${arg}"` : ' from the topic bank'}…`);
         return this.once('new', async () => this.makeDraft({ ...(arg ? { topic: arg, family: 'Your idea', research: RESEARCH_HINT.test(arg) } : await this.nextTopic()), date, slot }));
+      }
+      case '/scout': {
+        await this.tg.text(null, 'Checking today\'s trends…');
+        return this.once('scout', () => this.scout.run());
       }
       case '/idea': {
         if (!arg) return this.tg.text(null, 'Send it like: /idea ranking chai styles by how much they wake you up');

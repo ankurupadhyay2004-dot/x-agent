@@ -1,13 +1,19 @@
 {
   "mode": "manual",
-  "manual": { "ask_rating_after_hours": 24 },
+  "manual": {
+    "ask_rating_after_hours": 24
+  },
   "timezone": "Asia/Kolkata",
   "handle": "@ankur_upadhyay_",
   "audience": "a mass audience in India and worldwide who read English, mostly 18 to 35, on phones",
-
-  "post_times": ["09:00", "12:30", "16:00", "19:30", "22:00"],
+  "post_times": [
+    "09:00",
+    "12:30",
+    "16:00",
+    "19:30",
+    "22:00"
+  ],
   "drafts_at": "07:00",
-
   "topics": {
     "families": [
       "Mind and learning",
@@ -42,20 +48,39 @@
     "explore_share": 0.3,
     "bank_min": 20
   },
-
   "reply_voice": "cryptic intellect: calm, compressed, a little enigmatic, dense with insight. Short sentences. No hashtags, no emojis, no flattery, no generic praise, no questions asking for engagement. Give one non-obvious angle the original post missed.",
-
   "watch": {
     "accounts": [],
     "keywords": [],
     "keywords_rule": "",
     "skip_replies_and_reposts": true
   },
-
-  "mentions": { "enabled": true, "check_every_minutes": 2, "auto_reply": false },
-  "trends": { "enabled": true, "at": "08:00" },
-  "weekly_report": { "enabled": true, "day": "Sunday", "at": "20:00" },
-
+  "mentions": {
+    "enabled": true,
+    "check_every_minutes": 2,
+    "auto_reply": false
+  },
+  "trends": {
+    "enabled": true,
+    "at": "08:00"
+  },
+  "scout": {
+    "enabled": true,
+    "at": "06:30",
+    "geos": [
+      "IN",
+      "US"
+    ],
+    "per_geo": 20,
+    "ideas_per_day": 2,
+    "ideas_from_screenshot": 3,
+    "silent": true
+  },
+  "weekly_report": {
+    "enabled": true,
+    "day": "Sunday",
+    "at": "20:00"
+  },
   "budget": {
     "daily_usd_cap": 2.0,
     "price_post_read": 0.005,
@@ -63,6 +88,9 @@
     "price_post_create": 0.015,
     "price_reply_summoned": 0.01
   },
-
-  "gemini_models": ["gemini-flash-latest", "gemini-3.5-flash-lite", "gemini-flash-lite-latest"]
+  "gemini_models": [
+    "gemini-flash-latest",
+    "gemini-3.5-flash-lite",
+    "gemini-flash-lite-latest"
+  ]
 }

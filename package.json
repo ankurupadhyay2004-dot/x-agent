@@ -1,0 +1,17 @@
+{
+  "name": "x-agent",
+  "version": "1.0.0",
+  "description": "Open-source X (Twitter) agent: writes tier-list posts, sends them to Telegram for approval, posts on schedule, alerts you in seconds with ready-made replies, and sends weekly growth reports.",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "preview": "node src/preview.js",
+    "test": "node test/run.js"
+  },
+  "engines": { "node": ">=20" },
+  "license": "MIT",
+  "dependencies": {
+    "playwright": "^1.50.0"
+  }
+}

@@ -1,0 +1,214 @@
+// End-to-end test against fake X / Telegram / Gemini servers. Run: npm test
+import assert from 'node:assert/strict';
+import os from 'node:os';
+import path from 'node:path';
+import fs from 'node:fs';
+import { startMock } from './mock.js';
+import { oauth1Header, XClient } from '../src/x.js';
+import { Telegram } from '../src/telegram.js';
+import { AI } from '../src/ai.js';
+import { Agent } from '../src/agent.js';
+import { renderTierList } from '../src/render.js';
+import { Store, loadConfig } from '../src/util.js';
+
+const results = [];
+const check = (name, fn) => { try { fn(); results.push(['PASS', name]); } catch (e) { results.push(['FAIL', name, e.message]); } };
+const waitFor = async (fn, ms = 8000) => { const t = Date.now(); while (Date.now() - t < ms) { if (fn()) return true; await new Promise(r => setTimeout(r, 50)); } return false; };
+
+// 1) OAuth 1.0a signature matches X's published example
+check('OAuth 1.0a signature matches the documented example', () => {
+  const h = oauth1Header({
+    method: 'POST', url: 'https://api.twitter.com/1.1/statuses/update.json?include_entities=true',
+    consumerKey: 'xvz1evFS4wEEPTGEFPHBog', consumerSecret: 'kAcSOqF21Fu85e7zjz7ZN2U4ZRhfV3WpwPAoE3Z7kBw',
+    token: '370773112-GmHxMAgYyLbNEtIKZeRNFsMKPR9EyMZeS9weJAEb', tokenSecret: 'LswwdoUaIvS8ltyTt5jkRh4J50vUPVVHtR2YPi5kE',
+    nonce: 'kYjzVBB8Y0ZFabxSWbWovY3uYSQ2pTgmZeNu2VS4cg', timestamp: '1318622958',
+    extraParams: { status: 'Hello Ladies + Gentlemen, a signed OAuth request!' }
+  });
+  assert.match(h, /oauth_signature="hCtSmYh%2BiHYCEqBWrE7C7hYmtUk%3D"/);
+});
+
+const mock = await startMock();
+const OWNER = '555';
+const env = { X_API_BASE: mock.base, X_AUTH_BASE: mock.base, X_CLIENT_ID: 'cid', X_CLIENT_SECRET: 'csec', X_REDIRECT_URI: 'https://example.github.io/x-agent/callback.html', X_BEARER_TOKEN: 'b', GEMINI_API_KEY: 'g', GEMINI_API_BASE: mock.base, TELEGRAM_API_BASE: mock.base, TELEGRAM_BOT_TOKEN: 'tok', TELEGRAM_OWNER_ID: OWNER };
+const cfg = { ...loadConfig(), post_times: ['10:30', '13:00'], drafts_at: '07:00', trends: { enabled: true, at: '08:00' }, weekly_report: { enabled: true, day: 'Saturday', at: '09:00' } };
+let fakeNow = new Date('2026-12-12T04:30:00Z'); // 10:00 AM in India, a Saturday
+const store = new Store(path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'xagent-')), 'state.json'));
+store.data.watch = ['bigaccount'];
+const agent = new Agent({ cfg, store, x: new XClient(env, null, { tokens: { get: () => store.data.xauth, set: t => { store.data.xauth = t; store.save(); } } }), tg: new Telegram(env), ai: new AI(env, cfg), render: d => renderTierList(d, { executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome' }), now: () => fakeNow });
+agent.running = true;
+agent.tg.poll(u => agent.onUpdate(u), { shouldRun: () => agent.running });
+agent.watchLoop();
+const idle = () => waitFor(() => agent.jobs.size === 0, 20000);
+const sent = () => mock.tgSent;
+const cb = (data, messageId = 1) => mock.pushUpdate({ callback_query: { id: 'cb' + Math.random(), from: { id: +OWNER }, message: { message_id: messageId, chat: { id: +OWNER } }, data } });
+const msg = (text, from = OWNER) => mock.pushUpdate({ message: { message_id: 1, from: { id: +from }, chat: { id: +from }, text } });
+
+// 1b) Connect X with OAuth 2.0 (Authorization Code + PKCE) from Telegram
+check('not connected before /connect', () => assert.equal(agent.x.connected(), false));
+msg('/connect');
+await waitFor(() => sent().some(m => (m.buttons || []).flat().some(b => b.text === '🔐 Authorize on X')));
+const authUrl = new URL(sent().flatMap(m => (m.buttons || []).flat()).find(b => b.text === '🔐 Authorize on X').url);
+check('/connect sends an X authorize link with PKCE S256 and the needed scopes', () => {
+  assert.equal(authUrl.pathname, '/i/oauth2/authorize'); assert.equal(authUrl.searchParams.get('client_id'), 'cid');
+  assert.equal(authUrl.searchParams.get('code_challenge_method'), 'S256'); assert.ok(authUrl.searchParams.get('code_challenge').length >= 43);
+  for (const sc of ['tweet.write', 'media.write', 'offline.access', 'users.read']) assert.ok(authUrl.searchParams.get('scope').includes(sc), sc);
+});
+msg('/code CODE1 wrongstate');
+await waitFor(() => sent().some(m => (m.text || '').startsWith('That code belongs to an older sign-in link')));
+check('a code with the wrong state is refused', () => assert.ok(!store.data.xauth));
+msg(`/code CODE1 ${authUrl.searchParams.get('state')}`);
+await waitFor(() => sent().some(m => (m.text || '').startsWith('Connected to X as @me_account')));
+check('pasting the /code line connects X and stores the tokens', () => { assert.equal(store.data.xauth.refresh_token, 'RT1'); assert.ok(agent.x.connected()); assert.ok(mock.tokenCalls[0].basic.startsWith('Basic ')); assert.ok(mock.tokenCalls[0].code_verifier.length >= 43); });
+
+// 2) Morning plan: drafts for the remaining slots, trends, weekly report, first mention check
+await agent.tick(); await new Promise(r => setTimeout(r, 200)); await idle();
+const photos = sent().filter(m => m.method === 'sendPhoto');
+check('makes a draft with an image for each remaining slot', () => { assert.equal(photos.length, 2); assert.ok(photos.every(p => p.hasPng)); });
+check('draft preview has Approve / Post now / New version / Edit / Skip', () => { const b = photos[0].buttons.flat().map(x => x.text).join('|'); for (const w of ['Approve for 10:30 AM', 'Post now', 'New version', 'Edit text', 'Skip']) assert.ok(b.includes(w), w); });
+check('sends today\'s post ideas', () => assert.ok(sent().some(m => (m.text || '').startsWith("Today's post ideas"))));
+check('sends the weekly report', () => assert.ok(sent().some(m => (m.text || '').startsWith('Weekly report') && m.text.includes('Followers: 120'))));
+check('first mention check does not alert old mentions', () => assert.ok(!sent().some(m => (m.text || '').includes('old mention'))));
+check('topic bank is filled by the AI and no-go topics are dropped', () => { const b = store.data.bank; assert.ok(b.length >= 5); assert.ok(!b.some(t => /political/i.test(t.topic))); });
+check('drafts come from the bank, from two different topic families', () => { const ds = Object.values(store.data.drafts); assert.equal(ds.length, 2); assert.ok(ds.every(d => d.family && d.topic)); assert.notEqual(ds[0].family, ds[1].family); });
+check('draft preview shows the family and the reply question', () => assert.ok(photos[0].text.includes('Topic family:') && photos[0].text.includes('What would you move?')));
+
+// 3) Approve the 10:30 draft, then reach 10:31: it posts with the image
+const drafts = Object.values(store.data.drafts).sort((a, b) => a.slot.localeCompare(b.slot));
+cb(`a:${drafts[0].id}`, drafts[0].msgId);
+await waitFor(() => store.data.drafts[drafts[0].id].status === 'approved');
+check('approve button marks the draft approved', () => assert.equal(store.data.drafts[drafts[0].id].status, 'approved'));
+fakeNow = new Date('2026-12-12T05:01:00Z'); // 10:31
+await agent.tick(); await idle();
+check('posts the approved draft at its time, with the image and the question line', () => { assert.equal(mock.xPosts.length, 1); assert.deepEqual(mock.xPosts[0].media.media_ids, ['M1']); assert.equal(mock.xPosts[0].text, drafts[0].hook + '\n\nWhat would you move?'); });
+check('image upload uses initialize, multipart append, finalize', () => { const ps = mock.log.filter(l => l.path.startsWith('/2/media')); assert.equal(ps[0].path, '/2/media/upload/initialize'); assert.ok(ps[1].multipart); assert.equal(ps[2].path, '/2/media/upload/M1/finalize'); });
+check('posting uses your OAuth 2.0 user token', () => assert.equal(mock.log.find(l => l.path === '/2/tweets').headers.authorization, 'Bearer AT1'));
+check('tells you it was posted', () => assert.ok(sent().some(m => (m.text || '').startsWith('Posted:'))));
+check('13:00 draft is not posted (not approved)', () => assert.equal(store.data.drafts[drafts[1].id].status, 'pending'));
+
+// 4) Live feed: a watched account posts, you get a ready reply with a one-tap link
+await waitFor(() => mock.rules.length > 0);
+check('stream rule watches the accounts, skipping replies and reposts', () => assert.equal(mock.rules[0].value, '(from:bigaccount) -is:retweet -is:reply'));
+mock.pushStream({ data: { id: '777', text: '5 habits that changed my life', author_id: '9', created_at: fakeNow.toISOString() }, includes: { users: [{ id: '9', username: 'bigaccount' }] } });
+await waitFor(() => sent().some(m => (m.text || '').startsWith('⚡ @bigaccount')));
+const alert = sent().find(m => (m.text || '').startsWith('⚡ @bigaccount'));
+check('alert arrives with the drafted reply', () => { assert.ok(alert); assert.ok(alert.text.includes('Few rank their own attention')); });
+check('alert button opens X with the reply filled in', () => { const u = alert.buttons[0][0].url; assert.ok(u.startsWith('https://x.com/intent/tweet?in_reply_to=777&text=')); assert.ok(decodeURIComponent(u).includes('Few rank their own attention')); });
+check('alert does not post a reply by itself', () => assert.equal(mock.xPosts.length, 1));
+
+// 5) Mentions: new mention, approve, it replies through the API
+fakeNow = new Date('2026-12-12T05:05:00Z');
+await agent.tick(); await idle();
+const mention = sent().find(m => (m.text || '').startsWith('💬 @fan_one'));
+check('new mention arrives with a draft reply', () => assert.ok(mention));
+cb(mention.buttons[0][0].callback_data);
+await waitFor(() => mock.xPosts.length === 2);
+check('approving posts the reply to the mention', () => assert.equal(mock.xPosts[1].reply?.in_reply_to_tweet_id, '501'));
+
+// 6) /new with a topic: researched product list with sources
+const before = sent().filter(m => m.method === 'sendPhoto').length;
+msg('/new best earbuds under 3000');
+await waitFor(() => sent().filter(m => m.method === 'sendPhoto').length > before, 20000); await idle();
+const p3 = sent().filter(m => m.method === 'sendPhoto').at(-1);
+check('/new makes a draft on your topic', () => assert.ok(p3.text.includes('best earbuds under 3000')));
+check('product topics use web search and show sources', () => { assert.ok(p3.text.includes('Sources: https://example.com/source')); assert.ok(mock.log.some(l => l.path.includes(':generateContent') && l.body?.tools)); });
+
+// 7) Edit the first line
+const d3 = Object.values(store.data.drafts).find(d => d.hook.includes('best earbuds under 3000'));
+cb(`e:${d3.id}`); await waitFor(() => store.data.awaitEdit === d3.id);
+msg('My own hook for this list');
+await waitFor(() => sent().some(m => m.method === 'sendPhoto' && (m.text || '').startsWith('My own hook')), 20000);
+check('edit text re-renders the image with your line', () => assert.ok(sent().some(m => m.method === 'sendPhoto' && m.text.startsWith('My own hook'))));
+
+// 8) Watch list via Telegram
+msg('/watch @another_acc'); await waitFor(() => store.data.watch.includes('another_acc'));
+check('/watch adds accounts', () => assert.ok(store.data.watch.includes('another_acc')));
+
+// 9) Strangers are ignored
+msg('hello', '999'); await waitFor(() => sent().some(m => m.text === 'This is a private bot.'));
+check('ignores messages from anyone but you', () => assert.ok(sent().some(m => m.text === 'This is a private bot.')));
+
+// 10) No-go topics are refused, your own ideas go first
+msg('/new ranking political parties by honesty');
+await waitFor(() => sent().some(m => (m.text || '').startsWith('That touches a no-go topic')));
+check('/new refuses a no-go topic', () => assert.ok(sent().some(m => (m.text || '').startsWith('That touches a no-go topic'))));
+msg('/idea ranking chai styles by how much they wake you up');
+await waitFor(() => (store.data.bank || []).some(t => t.mine));
+check('/idea puts your idea next in line', () => assert.equal(agent.topics.pick().topic, 'ranking chai styles by how much they wake you up'));
+
+// 11) Trend ideas become post-it-yourself drafts (X bans automated posts about trending topics)
+const nPhotos = sent().filter(m => m.method === 'sendPhoto').length;
+cb('t:0');
+await waitFor(() => sent().filter(m => m.method === 'sendPhoto').length > nPhotos, 20000); await idle();
+const trendMsg = sent().filter(m => m.method === 'sendPhoto').at(-1);
+const trendDraft = Object.values(store.data.drafts).find(d => d.trend);
+check('trend draft has post-yourself buttons, no auto-post', () => { const b = trendMsg.buttons.flat(); assert.ok(b[0].url.startsWith('https://x.com/intent/tweet?text=')); assert.ok(!b.some(x => (x.callback_data || '').startsWith('a:') || (x.callback_data || '').startsWith('p:'))); assert.ok(trendMsg.text.includes('post this one yourself')); });
+const postsBefore = mock.xPosts.length;
+trendDraft.status = 'approved'; await agent.tick(); await idle();
+check('a trend draft is never posted through the API', () => assert.equal(mock.xPosts.length, postsBefore));
+trendDraft.status = 'pending';
+cb(`h:${trendDraft.id}`, trendDraft.msgId); await waitFor(() => store.data.drafts[trendDraft.id].status === 'posted_by_hand');
+check('"I posted it" marks the trend draft as posted by you', () => assert.equal(store.data.drafts[trendDraft.id].status, 'posted_by_hand'));
+
+// 12) Learning: a day later it reads your post's numbers and scores the topic family
+fakeNow = new Date('2026-12-14T05:00:00Z');
+const learned = await agent.topics.learn();
+const scored = store.data.drafts[drafts[0].id];
+check('learns from your posts a day later: (30 bookmarks + 10 replies + 2 quotes) per 1,000 of 4,000 views = 10.5', () => { assert.equal(learned, 1); assert.equal(scored.score, 10.5); });
+check('/topics leaderboard shows the family score', () => { const lb = agent.topics.leaderboard(); assert.equal(lb[0][0], scored.family); assert.equal(lb[0][1].avg, 10.5); });
+// with two scored posts, a high random number picks from the proven family
+const twin = { ...scored, id: 'twin1', postedId: 'zz', status: 'posted' }; store.data.drafts.twin1 = twin;
+store.data.bank.unshift({ topic: 'Ranking proven family topic', family: scored.family, criterion: 'x', research: false, status: 'fresh', addedAt: 1 });
+store.data.bank.filter(t => t.mine).forEach(t => t.status = 'used');
+store.data.drafts.zlast = { id: 'zlast', family: 'Somewhere else', createdAt: Date.now() + 1e9, status: 'skipped' };
+agent.rand = () => 0.95;
+check('exploits the best family most of the time', () => assert.equal(agent.topics.pick().family, scored.family));
+agent.rand = () => 0.05;
+check('still tests other families some of the time', () => assert.notEqual(agent.topics.pick().family, scored.family));
+delete store.data.drafts.zlast; delete store.data.drafts.twin1; agent.rand = undefined;
+
+// 13) Keyword filter for watched accounts keeps reads (and cost) down
+cfg.watch.keywords = ['ranking', 'best', 'side hustle'];
+check('watch rule adds the keyword filter', () => assert.equal(agent.watchRules()[0].value, '(from:bigaccount OR from:another_acc) (ranking OR best OR "side hustle") -is:retweet -is:reply'));
+cfg.watch.keywords = [];
+
+// 14) Mentions can auto-reply once X approves your reply bot
+cfg.mentions.auto_reply = true;
+const nPosts = mock.xPosts.length;
+fakeNow = new Date('2026-12-14T05:10:00Z');
+await agent.tick(); await idle();
+check('auto-reply posts the mention reply and tells you', () => { assert.equal(mock.xPosts.length, nPosts + 1); assert.equal(mock.xPosts.at(-1).reply?.in_reply_to_tweet_id, '501'); assert.ok(sent().some(m => (m.text || '').startsWith('🤖 Auto-replied to @fan_one'))); });
+cfg.mentions.auto_reply = false;
+
+// 15) Token refresh: an expired access token is refreshed and the new refresh token is kept
+store.data.xauth.expires_at = Date.now() - 1000;
+await agent.x.me();
+check('expired token refreshes by itself and keeps the rotated refresh token', () => { assert.equal(store.data.xauth.refresh_token, 'RT2'); assert.equal(mock.log.filter(l => l.path === '/2/users/me').at(-1).headers.authorization, 'Bearer AT2'); assert.equal(mock.tokenCalls.at(-1).grant_type, 'refresh_token'); });
+
+// 16) Budget cap stops the live feed
+agent.cost('read', 1000);
+await waitFor(() => sent().some(m => (m.text || '').startsWith('Daily X budget')));
+check('budget cap warns you and pauses live alerts', () => { assert.ok(!agent.underBudget()); assert.ok(sent().some(m => (m.text || '').startsWith('Daily X budget'))); });
+
+agent.stop();
+await new Promise(r => setTimeout(r, 700)); // let the agent's poll loop finish
+
+// 17) Claiming the bot with the setup link (no need to look up your Telegram id)
+let claimed = null;
+const tg2 = new Telegram({ ...env, TELEGRAM_OWNER_ID: '', TELEGRAM_CLAIM_CODE: 'abc123' }, { ownerStore: { get: () => claimed, set: v => { claimed = v; } } });
+let run2 = true;
+tg2.poll(() => {}, { shouldRun: () => run2 });
+msg('/start wrong', '777');
+await waitFor(() => sent().some(m => (m.text || '').startsWith('Open the setup link')));
+check('a wrong setup code does not claim the bot', () => assert.equal(claimed, null));
+msg('/start abc123', '777');
+await waitFor(() => claimed === '777');
+check('the setup link makes you the only owner', () => { assert.equal(claimed, '777'); assert.equal(tg2.owner, '777'); });
+msg('hi', '888');
+await waitFor(() => sent().filter(m => m.text === 'This is a private bot.').length >= 2);
+check('after claiming, strangers are ignored', () => assert.ok(sent().filter(m => m.text === 'This is a private bot.').length >= 2));
+run2 = false; await new Promise(r => setTimeout(r, 500));
+mock.close();
+const failed = results.filter(r => r[0] === 'FAIL');
+for (const r of results) console.log(r[0], r[1], r[2] || '');
+console.log(`\n${results.length - failed.length}/${results.length} passed`);
+process.exit(failed.length ? 1 : 0);

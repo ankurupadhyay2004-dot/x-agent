@@ -1,0 +1,431 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { ROOT, log, warn, sleep, zonedParts, toMin, fmt12, shortId } from './util.js';
+import { tierListPrompt, replyPrompt, mentionReplyPrompt, trendsPrompt, weeklyPrompt } from './ai.js';
+import { replyIntent, postUrl } from './x.js';
+import { toCardData } from './render.js';
+import { Topics, isBlocked } from './topics.js';
+
+const IMG_DIR = path.join(ROOT, 'data', 'images');
+const RESEARCH_HINT = /(under|below|best|top \d|price|₹|\brs\b|buy|budget|\bvs\b|cheapest|affordable)/i;
+
+export class Agent {
+  constructor({ cfg, store, x, tg, ai, render, now = () => new Date() }) {
+    Object.assign(this, { cfg, store, x, tg, ai, render, now });
+    this.running = false;
+    this.jobs = new Set();
+    this.rulesVersion = 0;
+    this.budgetWarned = null;
+    this.x.onCost = (kind, n) => this.cost(kind, n);
+    this.topics = new Topics(this);
+    fs.mkdirSync(IMG_DIR, { recursive: true });
+    if (!Array.isArray(this.store.data.watch)) this.store.data.watch = [...(cfg.watch?.accounts || [])].map(h => h.replace(/^@/, '').toLowerCase());
+  }
+  get S() { return this.store.data; }
+  save() { this.store.save(); }
+  clock() { return zonedParts(this.cfg.timezone, this.now()); }
+
+  /* ---------------- budget ---------------- */
+  cost(kind, n = 1) {
+    const b = this.cfg.budget, d = this.clock().date;
+    const price = { read: b.price_post_read, owned: b.price_owned_read, post: b.price_post_create, reply: b.price_reply_summoned }[kind] || 0;
+    const s = this.S.spend[d] = this.S.spend[d] || { read: 0, owned: 0, post: 0, reply: 0, usd: 0 };
+    s[kind] = (s[kind] || 0) + n; s.usd = +(s.usd + n * price).toFixed(4);
+    const keys = Object.keys(this.S.spend).sort(); while (keys.length > 60) delete this.S.spend[keys.shift()];
+    this.save();
+    if (!this.underBudget() && this.budgetWarned !== d) {
+      this.budgetWarned = d;
+      this.tg.text(null, `Daily X budget of $${b.daily_usd_cap} reached. Live reply alerts are paused until tomorrow. Approved posts and mention replies still go out. Change the cap in config.json.`).catch(() => {});
+    }
+  }
+  spendToday() { return this.S.spend[this.clock().date] || { read: 0, owned: 0, post: 0, reply: 0, usd: 0 }; }
+  underBudget() { return this.spendToday().usd < this.cfg.budget.daily_usd_cap; }
+
+  /* ---------------- lifecycle ---------------- */
+  async start() {
+    this.running = true;
+    log('agent: starting');
+    this.loops = [
+      this.tg.poll(u => this.onUpdate(u), { shouldRun: () => this.running }),
+      this.watchLoop(),
+      this.tickLoop()
+    ];
+    await this.tg.text(null, `X agent is running.\n${this.statusText()}\n${this.x.connected() ? 'Send /help for commands.' : 'First, connect your X account: send /connect.'}`).catch(e => warn(e.message));
+  }
+  stop() { this.running = false; }
+  async tickLoop() { while (this.running) { await this.tick().catch(e => warn('tick error', e.message)); await sleep(30000); } }
+  once(name, fn) {
+    if (this.jobs.has(name)) return;
+    this.jobs.add(name);
+    return Promise.resolve().then(fn).catch(e => {
+      warn(`${name} failed:`, e.message);
+      // Tell you about a failing job at most once every 6 hours, so a broken key doesn't spam you.
+      const key = name.split(':')[0], last = (this.errNotified ||= {})[key] || 0;
+      if (Date.now() - last > 6 * 3600000) { this.errNotified[key] = Date.now(); this.tg.text(null, `Something went wrong (${key}): ${e.message}`).catch(() => {}); }
+    }).finally(() => this.jobs.delete(name));
+  }
+
+  async tick() {
+    if (this.S.paused) return;
+    const c = this.clock(), L = this.S.lastRun;
+    if (c.minutes >= toMin(this.cfg.drafts_at) && L.plan !== c.date) { L.plan = c.date; this.save(); this.once('plan', () => this.planDay()); }
+    for (const d of Object.values(this.S.drafts)) {
+      if (d.status === 'approved' && (d.date < c.date || (d.date === c.date && d.slot && toMin(d.slot) <= c.minutes))) this.once('post:' + d.id, () => this.postDraft(d.id));
+    }
+    const xOK = this.x.connected();
+    if (xOK && this.cfg.mentions?.enabled) {
+      const every = (this.cfg.mentions.check_every_minutes || 2) * 60000;
+      if (!L.mentionsAt || this.now() - new Date(L.mentionsAt) >= every) { L.mentionsAt = this.now().toISOString(); this.save(); this.once('mentions', () => this.checkMentions()); }
+    }
+    if (this.cfg.trends?.enabled && c.minutes >= toMin(this.cfg.trends.at) && L.trends !== c.date) { L.trends = c.date; this.save(); this.once('trends', () => this.sendTrends()); }
+    const w = this.cfg.weekly_report;
+    if (xOK && w?.enabled && c.weekday === w.day && c.minutes >= toMin(w.at) && L.weekly !== c.date) { L.weekly = c.date; this.save(); this.once('weekly', () => this.sendWeekly()); }
+  }
+
+  /* ---------------- posts: drafts, approval, posting ---------------- */
+  randomFamily() {
+    const fams = this.cfg.topics.families;
+    return fams[Math.floor((this.rand || Math.random)() * fams.length)];
+  }
+  // Next post: a topic from the bank (refilled by the AI when it runs low), or a random family as a fallback.
+  async nextTopic() {
+    if (!this.topics.fresh().length) await this.topics.refill().catch(e => warn('topic bank refill failed:', e.message));
+    const t = this.topics.pick();
+    if (t) { t.status = 'used'; this.save(); return { topic: t.topic, family: t.family, criterion: t.criterion, research: t.research }; }
+    return { category: this.randomFamily(), family: this.randomFamily(), research: false };
+  }
+  slotLabel(d) {
+    if (!d.slot) return 'not scheduled';
+    const c = this.clock();
+    const day = d.date === c.date ? 'Today' : d.date > c.date ? 'Tomorrow' : d.date;
+    return `${day} ${fmt12(d.slot)}`;
+  }
+  nextFreeSlot() {
+    const c = this.clock();
+    const taken = new Set(Object.values(this.S.drafts).filter(d => d.status !== 'skipped').map(d => `${d.date} ${d.slot}`));
+    for (const t of this.cfg.post_times) if (toMin(t) > c.minutes + 5 && !taken.has(`${c.date} ${t}`)) return { date: c.date, slot: t };
+    const tomorrow = zonedParts(this.cfg.timezone, new Date(this.now().getTime() + 86400000)).date;
+    for (const t of this.cfg.post_times) if (!taken.has(`${tomorrow} ${t}`)) return { date: tomorrow, slot: t };
+    return { date: c.date, slot: null };
+  }
+  async planDay() {
+    const c = this.clock();
+    // 1) learn from posts that are at least a day old, 2) top up the topic bank, 3) draft today's slots
+    await this.topics.learn().catch(e => warn('learning from your posts failed:', e.message));
+    await this.topics.refill().catch(e => warn('topic bank refill failed:', e.message));
+    for (const t of this.cfg.post_times) {
+      if (toMin(t) <= c.minutes + 10) continue;
+      if (Object.values(this.S.drafts).some(d => d.date === c.date && d.slot === t && d.status !== 'skipped')) continue;
+      await this.makeDraft({ ...(await this.nextTopic()), date: c.date, slot: t });
+    }
+  }
+  async makeDraft({ category, topic, family, criterion, research, trend = false, date, slot, replaces }) {
+    const c = this.clock();
+    if (topic && isBlocked(topic)) throw new Error(`"${topic}" touches a no-go topic (politics, religion, caste, crypto, medical, war), so I won't post it`);
+    const res = await this.ai.generate(tierListPrompt({ cfg: this.cfg, category, topic, criterion, research, avoid: this.S.hooks, dateText: `${c.weekday}, ${c.date}` }), { search: !!research, json: true });
+    if (res?.hook === 'SKIP' || isBlocked(res?.hook)) throw new Error(`skipped "${topic || category}": it touches a no-go topic`);
+    if (!res?.hook || !Array.isArray(res.tiers) || res.tiers.length < 3) throw new Error('the AI did not return a usable tier list');
+    const d = {
+      id: shortId(), date, slot: trend ? null : slot, status: 'pending', category: category || '', topic: topic || '', family: family || category || 'Wildcard', criterion: criterion || '', research: !!research, trend: !!trend,
+      hook: String(res.hook).trim().slice(0, 200), question: String(res.question || '').trim().slice(0, 100), subtitle: String(res.subtitle || '').slice(0, 100),
+      tiers: res.tiers.map(t => ({ name: String(t.name || '').slice(0, 30), note: String(t.note || '').slice(0, 60), items: (t.items || []).map(x => String(x).slice(0, 48)).slice(0, 8) })),
+      check: String(res.check || ''), sources: (res._sources || []).slice(0, 5), createdAt: Date.now()
+    };
+    if (replaces && this.S.drafts[replaces]) this.S.drafts[replaces].status = 'skipped';
+    this.S.drafts[d.id] = d;
+    this.S.hooks.push(d.hook); if (this.S.hooks.length > 200) this.S.hooks = this.S.hooks.slice(-200);
+    await this.renderDraft(d);
+    this.save();
+    await this.sendDraft(d);
+    return d;
+  }
+  async renderDraft(d) {
+    const png = await this.render(toCardData(d, this.cfg));
+    d.image = path.join(IMG_DIR, `${d.id}.png`);
+    fs.writeFileSync(d.image, png);
+    return png;
+  }
+  postText(d) { return d.question ? `${d.hook}\n\n${d.question}` : d.hook; }
+  draftButtons(d) {
+    if (d.trend) return [
+      [{ text: '✍️ Open X with the text', url: `https://x.com/intent/tweet?text=${encodeURIComponent(this.postText(d))}` }],
+      [{ text: '✅ I posted it', callback_data: `h:${d.id}` }, { text: '🔁 New version', callback_data: `n:${d.id}` }],
+      [{ text: '✏️ Edit text', callback_data: `e:${d.id}` }, { text: '🗑 Skip', callback_data: `s:${d.id}` }]
+    ];
+    if (d.status === 'approved') return [[{ text: `✅ Approved for ${this.slotLabel(d)}`, callback_data: 'noop' }], [{ text: '🚀 Post now', callback_data: `p:${d.id}` }, { text: '↩️ Undo', callback_data: `u:${d.id}` }]];
+    return [
+      [{ text: d.slot ? `✅ Approve for ${fmt12(d.slot)}` : '✅ Approve', callback_data: `a:${d.id}` }, { text: '🚀 Post now', callback_data: `p:${d.id}` }],
+      [{ text: '🔁 New version', callback_data: `n:${d.id}` }, { text: '✏️ Edit text', callback_data: `e:${d.id}` }, { text: '🗑 Skip', callback_data: `s:${d.id}` }]
+    ];
+  }
+  async sendDraft(d) {
+    const lines = [this.postText(d), ''];
+    if (d.trend) lines.push('Trend post: X does not allow automated posts about trending topics, so post this one yourself. Save the image, tap "Open X with the text", attach the image and post.');
+    else lines.push(`Goes out: ${this.slotLabel(d)}`);
+    if (d.family) lines.push(`Topic family: ${d.family}${d.criterion ? ` · ranked by ${d.criterion}` : ''}`);
+    if (d.check) lines.push(`Check: ${d.check}`);
+    if (d.sources?.length) lines.push(`Sources: ${d.sources.slice(0, 3).join(' , ')}`);
+    const msg = await this.tg.photo(null, fs.readFileSync(d.image), lines.join('\n'), this.draftButtons(d));
+    d.msgId = msg.message_id; this.save();
+  }
+  async postDraft(id) {
+    const d = this.S.drafts[id];
+    if (!d || d.status === 'posted' || d.status === 'skipped') return;
+    if (d.trend) return this.tg.text(null, 'Trend posts go out by hand. Use "Open X with the text" on the draft.');
+    try {
+      const mediaId = await this.x.uploadImage(fs.readFileSync(d.image));
+      const p = await this.x.post({ text: this.postText(d), mediaIds: [mediaId] });
+      d.status = 'posted'; d.postedId = p.id; d.postedAt = this.now().toISOString(); this.save();
+      const url = postUrl(this.S.me?.username, p.id);
+      await this.tg.setButtons(null, d.msgId, [[{ text: '✅ Posted. View on X', url }]]);
+      await this.tg.text(null, `Posted: ${d.hook}\n${url}\nReply to the first comments in the next 30 minutes.`);
+    } catch (e) {
+      d.status = 'failed'; d.error = e.message; this.save();
+      await this.tg.text(null, `Couldn't post "${d.hook}": ${e.message}`, [[{ text: '🔁 Try again', callback_data: `p:${d.id}` }]]);
+    }
+  }
+
+  /* ---------------- fast replies: live feed ---------------- */
+  watchRules() {
+    const handles = this.S.watch || [];
+    const tail = this.cfg.watch?.skip_replies_and_reposts !== false ? ' -is:retweet -is:reply' : '';
+    // Optional keyword filter: only posts that mention these words are delivered (and billed).
+    const kws = (this.cfg.watch?.keywords || []).map(k => String(k).trim()).filter(Boolean).map(k => /\s/.test(k) ? `"${k.replace(/"/g, '')}"` : k);
+    const kw = kws.length ? ` (${kws.join(' OR ')})` : '';
+    const rules = []; let cur = [];
+    const build = list => `(${list.map(h => `from:${h}`).join(' OR ')})${kw}${tail}`;
+    for (const h of handles) {
+      if (build([...cur, h]).length > 1000 && cur.length) { rules.push(build(cur)); cur = []; }
+      cur.push(h);
+    }
+    if (cur.length) rules.push(build(cur));
+    if (this.cfg.watch?.keywords_rule) rules.push(this.cfg.watch.keywords_rule);
+    return rules.map((value, i) => ({ value, tag: `xagent:${i}` }));
+  }
+  async watchLoop() {
+    while (this.running) {
+      const rules = this.watchRules();
+      if (!rules.length || this.S.paused || !this.underBudget()) { await sleep(30000); continue; }
+      const version = this.rulesVersion;
+      try {
+        const r = await this.x.setRules(rules);
+        log(`stream rules synced (+${r.added} -${r.removed})`);
+        await this.x.stream(p => this.onWatchedPost(p), { shouldRun: () => this.running && !this.S.paused && this.underBudget() && this.rulesVersion === version });
+      } catch (e) { warn('watch loop:', e.message); await sleep(30000); }
+    }
+  }
+  async onWatchedPost(p) {
+    const author = p.author?.username || p.author_id;
+    if (this.S.me && p.author_id === this.S.me.id) return;
+    const age = p.created_at ? Math.max(0, Math.round((this.now() - new Date(p.created_at)) / 1000)) : null;
+    const out = await this.ai.generate(replyPrompt({ cfg: this.cfg, post: p.text, author }), { json: true });
+    const reply = String(out?.reply || '').trim();
+    if (!reply || reply === 'SKIP') return;
+    const id = shortId();
+    this.S.alerts[id] = { postId: p.id, author, text: p.text, reply, at: Date.now() };
+    const ids = Object.keys(this.S.alerts); while (ids.length > 300) delete this.S.alerts[ids.shift()];
+    this.save();
+    await this.tg.text(null, `⚡ @${author} posted${age != null ? ` ${age < 90 ? age + ' s' : Math.round(age / 60) + ' min'} ago` : ''}:\n${p.text.slice(0, 500)}\n\nYour reply:\n${reply}`, this.alertButtons(id));
+  }
+  alertButtons(id) {
+    const a = this.S.alerts[id];
+    return [[{ text: '💬 Reply on X', url: replyIntent(a.postId, a.reply) }], [{ text: '🔁 Another reply', callback_data: `r:${id}` }, { text: 'Open post', url: postUrl(a.author, a.postId) }]];
+  }
+
+  /* ---------------- mentions (API replies are allowed here) ---------------- */
+  async checkMentions() {
+    if (!this.S.me) this.S.me = await this.x.me();
+    const first = !this.S.sinceMentionId;
+    const { posts, newest } = await this.x.mentions(this.S.me.id, this.S.sinceMentionId);
+    if (newest) this.S.sinceMentionId = newest;
+    this.save();
+    if (first) return; // don't flood you with old mentions on the first run
+    for (const p of posts.slice().reverse()) {
+      if (p.author_id === this.S.me.id) continue;
+      const author = p.author?.username || p.author_id;
+      const out = await this.ai.generate(mentionReplyPrompt({ cfg: this.cfg, post: p.text, author }), { json: true });
+      const reply = String(out?.reply || '').trim();
+      const id = shortId();
+      this.S.mentions[id] = { postId: p.id, author, text: p.text, reply, status: reply && reply !== 'SKIP' ? 'pending' : 'skipped' };
+      this.save();
+      if (this.S.mentions[id].status === 'skipped') continue;
+      if (this.cfg.mentions?.auto_reply) {
+        // Only turn this on after X approves your AI reply bot (Automation rules).
+        try {
+          const r = await this.x.post({ text: reply, replyTo: p.id });
+          this.S.mentions[id].status = 'posted'; this.save();
+          await this.tg.text(null, `🤖 Auto-replied to @${author}:\n${p.text.slice(0, 300)}\n\nReply: ${reply}`, [[{ text: 'View on X', url: postUrl(this.S.me?.username, r.id) }]]);
+          continue;
+        } catch (e) { warn('auto reply failed:', e.message); }
+      }
+      await this.tg.text(null, `💬 @${author} mentioned you:\n${p.text.slice(0, 500)}\n\nDraft reply:\n${reply}`, this.mentionButtons(id));
+    }
+  }
+  mentionButtons(id) {
+    const m = this.S.mentions[id];
+    return [[{ text: '✅ Post this reply', callback_data: `m:${id}` }, { text: '🔁 Another', callback_data: `mr:${id}` }], [{ text: '✏️ Write my own', url: replyIntent(m.postId, m.reply) }, { text: '🗑 Skip', callback_data: `ms:${id}` }]];
+  }
+
+  /* ---------------- trends + weekly report ---------------- */
+  async sendTrends() {
+    const c = this.clock();
+    const out = await this.ai.generate(trendsPrompt({ cfg: this.cfg, dateText: `${c.weekday}, ${c.date}`, categories: this.cfg.topics.families }), { search: true, json: true });
+    const ideas = (out?.ideas || []).filter(t => !isBlocked(t.topic)).slice(0, 5);
+    if (!ideas.length) return;
+    this.S.trends = ideas; this.save();
+    await this.tg.text(null, `Today's post ideas:\n${ideas.map((t, i) => `${i + 1}. ${t.topic}\n   ${t.why || ''}`).join('\n')}\n\nTap one to make a draft. Trend posts go out by hand (X rules).`, ideas.map((t, i) => [{ text: `Make post ${i + 1}: ${t.topic}`.slice(0, 60), callback_data: `t:${i}` }]));
+  }
+  async sendWeekly() {
+    const me = this.S.me = await this.x.me();
+    const posts = await this.x.myPosts(me.id, 50);
+    const weekAgo = this.now() - 7 * 86400000;
+    const week = posts.filter(p => !p.created_at || new Date(p.created_at) >= weekAgo);
+    const prev = this.S.followers.at(-1);
+    this.S.followers.push({ date: this.clock().date, n: me.public_metrics?.followers_count ?? null });
+    this.save();
+    const top = week.slice().sort((a, b) => (b.public_metrics?.impression_count || b.public_metrics?.like_count || 0) - (a.public_metrics?.impression_count || a.public_metrics?.like_count || 0)).slice(0, 3);
+    const stats = {
+      followers_now: me.public_metrics?.followers_count, followers_last_report: prev?.n ?? null, posts_this_week: week.length,
+      totals: week.reduce((t, p) => { for (const [k, v] of Object.entries(p.public_metrics || {})) t[k] = (t[k] || 0) + v; return t; }, {}),
+      top_posts: top.map(p => ({ text: p.text.slice(0, 120), metrics: p.public_metrics })),
+      best_topic_families: this.topics.leaderboard().slice(0, 5).map(([f, v]) => ({ family: f, score_per_1000_views: v.avg, posts: v.n })),
+      spend_usd_last_7_days: Object.entries(this.S.spend).filter(([d]) => d >= zonedParts(this.cfg.timezone, new Date(weekAgo)).date).reduce((s, [, v]) => s + v.usd, 0).toFixed(2)
+    };
+    const out = await this.ai.generate(weeklyPrompt({ stats }), { json: true });
+    const change = stats.followers_last_report != null && stats.followers_now != null ? ` (${stats.followers_now - stats.followers_last_report >= 0 ? '+' : ''}${stats.followers_now - stats.followers_last_report})` : '';
+    const board = stats.best_topic_families.length ? `\nBest topics (bookmarks + replies per 1,000 views):\n${stats.best_topic_families.map(b => `- ${b.family}: ${b.score_per_1000_views} (${b.posts} posts)`).join('\n')}\n` : '';
+    await this.tg.text(null, `Weekly report\nFollowers: ${stats.followers_now ?? '?'}${change}\nPosts this week: ${stats.posts_this_week}\nX spend: $${stats.spend_usd_last_7_days}\n${board}\n${out?.report || ''}`);
+  }
+
+  /* ---------------- connecting your X account (OAuth 2.0) ---------------- */
+  async startConnect() {
+    if (this.x.oauth1) return this.tg.text(null, 'This agent uses your OAuth 1.0a keys from .env, so there is nothing to connect.');
+    if (!this.x.client.id || !this.x.client.redirect) return this.tg.text(null, 'X_CLIENT_ID or X_REDIRECT_URI is missing in .env.');
+    const { url, verifier, state } = this.x.authLink();
+    this.S.oauth = { verifier, state, at: Date.now() }; this.save();
+    return this.tg.text(null, '1. Tap "Authorize on X" and approve.\n2. The page you land on shows a line starting with /code. Copy it and send it here.\nThe link works for 10 minutes.', [[{ text: '🔐 Authorize on X', url }]]);
+  }
+  async finishConnect(text) {
+    const o = this.S.oauth;
+    if (!o || Date.now() - o.at > 10 * 60000) return this.tg.text(null, 'That sign-in link expired. Send /connect to get a new one.');
+    let code, state;
+    const m = text.match(/[?&]code=([^&\s]+)/); const st = text.match(/[?&]state=([^&\s]+)/);
+    if (m) { code = decodeURIComponent(m[1]); state = st && decodeURIComponent(st[1]); }
+    else { [, code, state] = text.trim().split(/\s+/); }
+    if (!code) return this.tg.text(null, 'I could not find the code. Send the line that starts with /code.');
+    if (state && state !== o.state) return this.tg.text(null, 'That code belongs to an older sign-in link. Send /connect and try again.');
+    try {
+      await this.x.exchangeCode(code, o.verifier);
+      this.S.oauth = null;
+      this.S.me = await this.x.me(); this.save();
+      return this.tg.text(null, `Connected to X as @${this.S.me.username}. The agent will stay signed in. Send /help for commands.`);
+    } catch (e) {
+      return this.tg.text(null, `${e.message}\nSend /connect to try again.`);
+    }
+  }
+
+  /* ---------------- Telegram commands and buttons ---------------- */
+  statusText() {
+    const s = this.spendToday();
+    const queued = Object.values(this.S.drafts).filter(d => d.status === 'approved' || d.status === 'pending').length;
+    return `Watching ${this.S.watch.length} accounts. ${queued} posts waiting. Spent today: $${s.usd.toFixed(2)} of $${this.cfg.budget.daily_usd_cap}.${this.S.paused ? ' PAUSED.' : ''}`;
+  }
+  async onUpdate(u) {
+    if (u.callback_query) return this.onButton(u.callback_query);
+    const text = (u.message?.text || '').trim();
+    if (!text) return;
+    if (this.S.awaitEdit && !text.startsWith('/')) {
+      const d = this.S.drafts[this.S.awaitEdit]; this.S.awaitEdit = null; this.save();
+      if (!d) return;
+      d.hook = text.slice(0, 200); await this.renderDraft(d); this.save();
+      return this.sendDraft(d);
+    }
+    // The X sign-in page sends you back with a code: paste it here (or the whole page address).
+    if (/[?&]code=/.test(text) || /^\/code\b/i.test(text)) return this.finishConnect(text);
+    const [cmd, ...rest] = text.split(/\s+/); const arg = rest.join(' ').trim();
+    switch (cmd.toLowerCase().replace(/@.*$/, '')) {
+      case '/connect': return this.startConnect();
+      case '/start': case '/help':
+        return this.tg.text(null, `Commands:\n/connect link your X account (once)\n/new <topic> make a post now, e.g. /new ranking programming languages by job value\n/new make a post from the topic bank\n/idea <topic> add your own idea; it goes out next\n/topics what's working and how many ideas are left\n/today see today's posts\n/watch @a @b watch accounts for fast replies\n/unwatch @a stop watching\n/list watched accounts\n/ideas today's trending post ideas\n/report weekly report now\n/spend today's X spend\n/pause and /resume\n\n${this.statusText()}`);
+      case '/new': {
+        const { date, slot } = this.nextFreeSlot();
+        if (arg && isBlocked(arg)) return this.tg.text(null, 'That touches a no-go topic (politics, religion, caste, crypto, medical, war). Pick another comparison.');
+        await this.tg.text(null, `Making a post${arg ? ` about "${arg}"` : ' from the topic bank'}…`);
+        return this.once('new', async () => this.makeDraft({ ...(arg ? { topic: arg, family: 'Your idea', research: RESEARCH_HINT.test(arg) } : await this.nextTopic()), date, slot }));
+      }
+      case '/idea': {
+        if (!arg) return this.tg.text(null, 'Send it like: /idea ranking chai styles by how much they wake you up');
+        if (isBlocked(arg)) return this.tg.text(null, 'That touches a no-go topic, so I left it out.');
+        this.topics.add([{ topic: arg, family: 'Your idea', research: RESEARCH_HINT.test(arg), mine: true }], { front: true });
+        return this.tg.text(null, `Added. It will be the next tier list I draft.`);
+      }
+      case '/topics': {
+        const board = this.topics.leaderboard();
+        const lines = board.length ? board.map(([f, v]) => `${f}: ${v.avg} per 1,000 views (${v.n} posts)`).join('\n') : 'No scores yet. Scores appear a day after the first posts go out.';
+        return this.tg.text(null, `What's working (bookmarks + replies per 1,000 views):\n${lines}\n\nIdeas left in the bank: ${this.topics.fresh().length}`);
+      }
+      case '/today': {
+        const c = this.clock();
+        const list = Object.values(this.S.drafts).filter(d => d.date === c.date && d.status !== 'skipped').sort((a, b) => (a.slot || '').localeCompare(b.slot || ''));
+        return this.tg.text(null, list.length ? list.map(d => `${d.slot ? fmt12(d.slot) : '—'}  ${d.status}  ${d.hook}`).join('\n') : 'No posts planned for today yet. Send /new to make one.');
+      }
+      case '/watch': case '/unwatch': {
+        const hs = arg.split(/[\s,]+/).map(h => h.replace(/^@/, '').toLowerCase()).filter(h => /^[a-z0-9_]{1,15}$/.test(h));
+        if (!hs.length) return this.tg.text(null, `Send it like: ${cmd} @handle1 @handle2`);
+        const set = new Set(this.S.watch);
+        hs.forEach(h => cmd === '/watch' ? set.add(h) : set.delete(h));
+        this.S.watch = [...set]; this.rulesVersion++; this.save();
+        return this.tg.text(null, `${cmd === '/watch' ? 'Watching' : 'Stopped watching'} ${hs.map(h => '@' + h).join(', ')}. Now watching ${this.S.watch.length} accounts.`);
+      }
+      case '/list': return this.tg.text(null, this.S.watch.length ? this.S.watch.map(h => '@' + h).join('\n') : 'Not watching anyone yet. Use /watch @handle.');
+      case '/ideas': return this.once('trends', () => this.sendTrends());
+      case '/report': return this.once('weekly', () => this.sendWeekly());
+      case '/spend': { const s = this.spendToday(); return this.tg.text(null, `Today: $${s.usd.toFixed(3)} of $${this.cfg.budget.daily_usd_cap}\nPosts read: ${s.read}\nOwn data reads: ${s.owned}\nPosts made: ${s.post}\nReplies made: ${s.reply}`); }
+      case '/pause': this.S.paused = true; this.save(); return this.tg.text(null, 'Paused. Nothing will be posted and live alerts are off. Send /resume to continue.');
+      case '/resume': this.S.paused = false; this.save(); return this.tg.text(null, `Running again. ${this.statusText()}`);
+      default: return this.tg.text(null, 'I didn\'t get that. Send /help for commands.');
+    }
+  }
+  async onButton(q) {
+    const [kind, id] = String(q.data || '').split(':');
+    const d = this.S.drafts[id];
+    switch (kind) {
+      case 'noop': return this.tg.answer(q.id);
+      case 'a': if (!d) break; d.status = 'approved'; this.save(); await this.tg.setButtons(null, d.msgId, this.draftButtons(d)); return this.tg.answer(q.id, `Approved for ${this.slotLabel(d)}`);
+      case 'u': if (!d) break; d.status = 'pending'; this.save(); await this.tg.setButtons(null, d.msgId, this.draftButtons(d)); return this.tg.answer(q.id, 'Back to pending');
+      case 'p': if (!d) break; d.status = 'approved'; this.save(); this.tg.answer(q.id, 'Posting…'); return this.once('post:' + d.id, () => this.postDraft(d.id));
+      case 'h': if (!d) break; d.status = 'posted_by_hand'; this.save(); await this.tg.setButtons(null, d.msgId, [[{ text: '✅ Posted by you', callback_data: 'noop' }]]); return this.tg.answer(q.id, 'Marked as posted');
+      case 's': if (!d) break; d.status = 'skipped'; this.save(); await this.tg.setButtons(null, d.msgId, [[{ text: '🗑 Skipped', callback_data: 'noop' }]]); return this.tg.answer(q.id, 'Skipped');
+      case 'e': if (!d) break; this.S.awaitEdit = d.id; this.save(); await this.tg.answer(q.id); return this.tg.text(null, 'Send the new first line for this post.');
+      case 'n': if (!d) break; this.tg.answer(q.id, 'Making a new version…'); await this.tg.setButtons(null, d.msgId, [[{ text: '🔁 Replaced by a new version', callback_data: 'noop' }]]);
+        return this.once('new:' + d.id, () => this.makeDraft({ category: d.category, topic: d.topic || null, family: d.family, criterion: d.criterion, research: d.research, trend: d.trend, date: d.date, slot: d.slot, replaces: d.id }));
+      case 'r': {
+        const a = this.S.alerts[id]; if (!a) break;
+        this.tg.answer(q.id, 'Writing another…');
+        const out = await this.ai.generate(replyPrompt({ cfg: this.cfg, post: a.text, author: a.author }) + `\nWrite something different from: "${a.reply}"`, { json: true });
+        if (out?.reply && out.reply !== 'SKIP') { a.reply = out.reply; this.save(); }
+        return this.tg.text(null, `Another reply for @${a.author}:\n${a.reply}`, this.alertButtons(id));
+      }
+      case 'm': {
+        const m = this.S.mentions[id]; if (!m || m.status !== 'pending') break;
+        try { const p = await this.x.post({ text: m.reply, replyTo: m.postId }); m.status = 'posted'; this.save(); await this.tg.setButtons(null, q.message?.message_id, [[{ text: '✅ Replied. View on X', url: postUrl(this.S.me?.username, p.id) }]]); return this.tg.answer(q.id, 'Replied'); }
+        catch (e) { return this.tg.text(null, `Couldn't reply: ${e.message}`); }
+      }
+      case 'mr': {
+        const m = this.S.mentions[id]; if (!m) break;
+        const out = await this.ai.generate(mentionReplyPrompt({ cfg: this.cfg, post: m.text, author: m.author }) + `\nWrite something different from: "${m.reply}"`, { json: true });
+        if (out?.reply && out.reply !== 'SKIP') { m.reply = out.reply; m.status = 'pending'; this.save(); }
+        await this.tg.answer(q.id);
+        return this.tg.text(null, `New draft reply to @${m.author}:\n${m.reply}`, this.mentionButtons(id));
+      }
+      case 'ms': { const m = this.S.mentions[id]; if (!m) break; m.status = 'skipped'; this.save(); await this.tg.setButtons(null, q.message?.message_id, [[{ text: '🗑 Skipped', callback_data: 'noop' }]]); return this.tg.answer(q.id, 'Skipped'); }
+      case 't': {
+        const idea = this.S.trends?.[+id]; if (!idea) break;
+        this.tg.answer(q.id, 'Making a draft…');
+        const { date, slot } = this.nextFreeSlot();
+        return this.once('new', () => this.makeDraft({ topic: idea.topic, family: 'Trend', research: true, trend: true, date, slot }));
+      }
+    }
+    return this.tg.answer(q.id, 'That item has expired.');
+  }
+}

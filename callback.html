@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Connect X to your agent</title>
+<style>
+  :root { color-scheme: light dark; --ink: #111418; --soft: #5b6470; --line: #d9dee5; --bg: #f6f7f9; --card: #fff; --go: #1d9bf0; }
+  @media (prefers-color-scheme: dark) { :root { --ink: #eef1f4; --soft: #9aa4b0; --line: #2c333b; --bg: #0f1215; --card: #171b20; } }
+  body { margin: 0; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); }
+  main { max-width: 520px; margin: 0 auto; padding: 40px 20px; }
+  h1 { font-size: 22px; margin: 0 0 8px; }
+  p { color: var(--soft); margin: 0 0 20px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  code { display: block; font: 14px/1.4 ui-monospace, Menlo, Consolas, monospace; word-break: break-all; user-select: all; }
+  button, a.btn { display: inline-block; margin: 14px 10px 0 0; padding: 10px 16px; border-radius: 999px; border: 0; font: 600 15px system-ui, sans-serif; cursor: pointer; text-decoration: none; }
+  button { background: var(--go); color: #fff; }
+  a.btn { background: transparent; color: var(--ink); border: 1px solid var(--line); }
+  button:focus-visible, a.btn:focus-visible { outline: 3px solid var(--go); outline-offset: 2px; }
+  .err { color: #d0453f; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title">Almost done</h1>
+  <p id="help">Copy this line and send it to your Telegram bot. It connects your X account to your agent.</p>
+  <div class="card"><code id="line">…</code></div>
+  <button id="copy" type="button">Copy</button>
+  <a class="btn" id="tg" href="https://t.me/ankur_x_growth_bot">Open the bot in Telegram</a>
+</main>
+<script>
+  const q = new URLSearchParams(location.search);
+  const code = q.get('code'), state = q.get('state'), err = q.get('error');
+  const line = document.getElementById('line');
+  if (err || !code) {
+    document.getElementById('title').textContent = 'X did not connect';
+    document.getElementById('help').innerHTML = '<span class="err">' + (err ? 'X said: ' + err.replace(/[<>&]/g, '') : 'There is no code on this page.') + '</span> Send /connect to your bot to try again.';
+    line.textContent = '/connect';
+  } else {
+    line.textContent = '/code ' + code + (state ? ' ' + state : '');
+  }
+  document.getElementById('copy').addEventListener('click', async () => {
+    const b = document.getElementById('copy');
+    try { await navigator.clipboard.writeText(line.textContent); b.textContent = 'Copied'; }
+    catch { const r = document.createRange(); r.selectNodeContents(line); const s = getSelection(); s.removeAllRanges(); s.addRange(r); b.textContent = 'Selected: copy it'; }
+  });
+  // Keep the code out of the browser history once shown.
+  history.replaceState(null, '', location.pathname);
+</script>
+</body>
+</html>

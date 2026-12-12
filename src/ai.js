@@ -77,6 +77,84 @@ Return ONLY JSON:
 }`;
 }
 
+// "IQ bell curve" format: one image, three zones (left tail, middle, right tail) of ideas people reach for.
+export function curvePrompt({ cfg, category, topic, research, avoid, dateText }) {
+  const noGo = cfg.topics?.no_go || [];
+  return `BELL CURVE POST. You write viral "IQ bell curve" posts for X (Twitter) for ${cfg.audience}.
+Today is ${dateText}.
+${topic ? `Topic: ${topic}` : `Category: ${category}\nPick ONE topic in this category that a lot of people try to get better at.`}
+${avoid.length ? `Do not repeat these earlier posts:\n- ${avoid.slice(-25).join('\n- ')}` : ''}
+
+The format is one image: a bell curve split into three zones, and each zone lists the ideas, habits, tools, books or beliefs people at that level reach for on this topic.
+- low (left tail): popular, hyped or naive takes most beginners fall for. Funny and recognisable, never cruel.
+- mid (the middle): the solid mainstream advice that works for most people.
+- high (right tail): rarer, deeper or counterintuitive ideas that experts actually use.
+Put one item in the middle that people will argue should be higher, but only if you can defend it.
+Items are short and punchy: at most 30 characters each, 8 to 12 per zone. Real books, tools and concepts are fine. No made-up studies, no health or medical claims. Never put a real person or a group of people on the curve.
+The hook copies this style: "everything people study to win at life, ranked by IQ:" (lowercase, ends with a colon, at most 90 characters).
+${research ? 'Use Google Search so every named product, book or tool really exists.' : ''}
+${noGo.length ? `Never touch: ${noGo.join('; ')}. If the topic needs any of these, return {"hook": "SKIP"}.` : ''}
+
+Return ONLY JSON:
+{
+  "hook": "the first line of the post",
+  "question": "a second line that invites replies, at most 80 characters, e.g. Where are you on this curve?",
+  "low": { "verdict": "2 or 3 words for the left tail, e.g. 0% chance", "items": ["..."] },
+  "mid": { "verdict": "e.g. average", "items": ["..."] },
+  "high": { "verdict": "e.g. 0.01%", "items": ["..."] },
+  "check": "one line telling the account owner what to double-check before posting"
+}`;
+}
+
+// 2x2 graph format: items plotted on two axes, four named quadrants.
+export function matrixPrompt({ cfg, category, topic, research, avoid, dateText }) {
+  const noGo = cfg.topics?.no_go || [];
+  return `MATRIX POST. You write viral 2x2 graph posts for X (Twitter) for ${cfg.audience}.
+Today is ${dateText}.
+${topic ? `Topic: ${topic}` : `Category: ${category}\nPick ONE fresh, specific topic in this category that people love to compare.`}
+${avoid.length ? `Do not repeat these earlier posts:\n- ${avoid.slice(-25).join('\n- ')}` : ''}
+
+The format is one image: a 2x2 graph. Pick two axes that create real tension (for example cost vs payoff, effort vs reward, hype vs actually useful), name the four quadrants with short punchy labels, and plot 12 to 16 well-known things from the topic on it.
+Spread the items across all four quadrants. Put one item where people will argue, but only if you can defend it. Keep one obvious placement everyone agrees with.
+Item names at most 26 characters. Axis ends at most 18 characters. Quadrant names at most 22 characters.
+${research ? 'Use Google Search so every named product or place really exists; for products, ones sold in India now.' : 'Use well-known, accurate things. No made-up studies, no health or medical claims, never plot real people or groups of people.'}
+${noGo.length ? `Never touch: ${noGo.join('; ')}. If the topic needs any of these, return {"hook": "SKIP"}.` : ''}
+
+Return ONLY JSON:
+{
+  "hook": "the first line of the post, at most 90 characters, no hashtags, no emojis, e.g. Every side hustle, mapped by effort and payoff:",
+  "question": "a second line that invites replies, at most 80 characters, e.g. Which one did I put in the wrong box?",
+  "x": { "low": "left end of the x-axis", "high": "right end of the x-axis" },
+  "y": { "low": "bottom end of the y-axis", "high": "top end of the y-axis" },
+  "quadrants": { "tl": "top-left name", "tr": "top-right name", "bl": "bottom-left name", "br": "bottom-right name" },
+  "items": [ { "name": "...", "x": 0 to 100, "y": 0 to 100 } ],
+  "check": "one line telling the account owner what to double-check before posting"
+}`;
+}
+
+// Iceberg format: levels from what everyone knows (the tip) down to what almost nobody knows.
+export function icebergPrompt({ cfg, category, topic, research, avoid, dateText }) {
+  const noGo = cfg.topics?.no_go || [];
+  return `ICEBERG POST. You write viral iceberg-chart posts for X (Twitter) for ${cfg.audience}.
+Today is ${dateText}.
+${topic ? `Topic: ${topic}` : `Category: ${category}\nPick ONE topic in this category with surprising depth.`}
+${avoid.length ? `Do not repeat these earlier posts:\n- ${avoid.slice(-25).join('\n- ')}` : ''}
+
+The format is one image: an iceberg with 5 levels. Level 1 (above the water) is what everyone knows about the topic. Each level down is more niche, surprising or expert. Level 5 is what almost nobody knows but is true and interesting.
+Each level has a short name (at most 22 characters, e.g. "Everyone knows", "Nerds know", "Experts only") and 3 to 5 items of at most 28 characters each.
+Everything must be true and checkable. No conspiracy theories, no made-up facts, no health or medical claims, nothing creepy or dark, never real private people.
+${research ? 'Use Google Search to check the facts.' : ''}
+${noGo.length ? `Never touch: ${noGo.join('; ')}. If the topic needs any of these, return {"hook": "SKIP"}.` : ''}
+
+Return ONLY JSON:
+{
+  "hook": "the first line of the post, at most 90 characters, no hashtags, no emojis, e.g. The chai iceberg. How deep do you go?",
+  "question": "a second line that invites replies, at most 80 characters, e.g. What did I miss at the bottom?",
+  "levels": [ { "name": "...", "items": ["..."] } ],
+  "check": "one line telling the account owner what to double-check before posting"
+}`;
+}
+
 export function replyPrompt({ cfg, post, author }) {
   return `Write ONE reply to this X post for the account owner to post.
 Voice: ${cfg.reply_voice}

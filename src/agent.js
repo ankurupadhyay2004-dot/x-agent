@@ -4,7 +4,8 @@ import { ROOT, log, warn, sleep, zonedParts, toMin, fmt12, shortId } from './uti
 import { tierListPrompt, replyPrompt, mentionReplyPrompt, trendsPrompt, weeklyPrompt, screenshotReplyPrompt } from './ai.js';
 import { replyIntent, postUrl } from './x.js';
 import { toCardData } from './render.js';
-import { Topics, isBlocked } from './topics.js';
+import { Topics, isBlocked, formatScores } from './topics.js';
+import { FORMAT_NAMES, FORMAT_WORDS, PROMPTS, shapeFormat, hintedFormat, pickFormats } from './formats.js';
 import { Scout } from './scout.js';
 
 const IMG_DIR = path.join(ROOT, 'data', 'images');
@@ -130,22 +131,44 @@ export class Agent {
     // 1) learn from posts that are at least a day old, 2) top up the topic bank, 3) draft today's slots
     await this.topics.learn().catch(e => warn('learning from your posts failed:', e.message));
     await this.topics.refill().catch(e => warn('topic bank refill failed:', e.message));
-    for (const t of this.cfg.post_times) {
-      if (toMin(t) <= c.minutes + 10) continue;
-      if (Object.values(this.S.drafts).some(d => d.date === c.date && d.slot === t && d.status !== 'skipped')) continue;
-      await this.makeDraft({ ...(await this.nextTopic()), date: c.date, slot: t });
+    const slots = this.cfg.post_times.filter(t => toMin(t) > c.minutes + 10 && !Object.values(this.S.drafts).some(d => d.date === c.date && d.slot === t && d.status !== 'skipped'));
+    // today's mix of formats (tier lists, bell curves, 2x2 graphs, icebergs), tuned by your ratings
+    const formats = pickFormats(slots.length, { cfg: this.formatsCfg(), drafts: this.S.drafts, rand: this.rand || Math.random });
+    const skipped = [];
+    for (const [i, t] of slots.entries()) {
+      // if one idea fails (for example it touches a no-go topic), move on to the next idea instead of stopping the day
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const next = await this.nextTopic();
+        try { await this.makeDraft({ ...next, format: hintedFormat(next.topic, this.formatsCfg().enabled) || formats[i], date: c.date, slot: t }); break; }
+        catch (e) {
+          if (/^Telegram /.test(e.message)) throw e;
+          warn('draft failed:', e.message); skipped.push(e.message);
+        }
+      }
     }
+    if (skipped.length) await this.tg.text(null, `Heads up: I skipped ${skipped.length} idea${skipped.length > 1 ? 's' : ''} this morning and used the next one in the queue instead.\n- ${skipped.slice(0, 4).join('\n- ')}`).catch(() => {});
   }
-  async makeDraft({ category, topic, family, criterion, research, trend = false, date, slot, replaces }) {
+  formatsCfg() { const f = this.cfg.formats || {}; return { enabled: f.enabled || ['tier'], tier_min_per_day: f.tier_min_per_day ?? 2, explore_share: f.explore_share ?? 0.3 }; }
+  async makeDraft({ category, topic, family, criterion, research, trend = false, date, slot, replaces, format = 'tier' }) {
     const c = this.clock();
     if (topic && isBlocked(topic)) throw new Error(`"${topic}" touches a no-go topic (politics, religion, caste, crypto, medical, war), so I won't post it`);
-    const res = await this.ai.generate(tierListPrompt({ cfg: this.cfg, category, topic, criterion, research, avoid: this.S.hooks, dateText: `${c.weekday}, ${c.date}` }), { search: !!research, json: true });
+    let fmt = PROMPTS[format] ? format : 'tier';
+    const ask = f => this.ai.generate(PROMPTS[f]({ cfg: this.cfg, category, topic, criterion, research, avoid: this.S.hooks, dateText: `${c.weekday}, ${c.date}` }), { search: !!research, json: true });
+    let res = await ask(fmt);
     if (res?.hook === 'SKIP' || isBlocked(res?.hook)) throw new Error(`skipped "${topic || category}": it touches a no-go topic`);
-    if (!res?.hook || !Array.isArray(res.tiers) || res.tiers.length < 3) throw new Error('the AI did not return a usable tier list');
+    let body = res?.hook ? shapeFormat(fmt, res) : null;
+    if (!body && fmt !== 'tier') {
+      // the new format didn't come out right: fall back to a tier list for this topic
+      warn(`${fmt} format failed for "${topic || category}", making a tier list instead`);
+      fmt = 'tier'; res = await ask('tier');
+      if (res?.hook === 'SKIP' || isBlocked(res?.hook)) throw new Error(`skipped "${topic || category}": it touches a no-go topic`);
+      body = res?.hook ? shapeFormat('tier', res) : null;
+    }
+    if (!body) throw new Error('the AI did not return a usable post');
     const d = {
       id: shortId(), date, slot: trend ? null : slot, status: 'pending', category: category || '', topic: topic || '', family: family || category || 'Wildcard', criterion: criterion || '', research: !!research, trend: !!trend,
       hook: String(res.hook).trim().slice(0, 200), question: String(res.question || '').trim().slice(0, 100), subtitle: String(res.subtitle || '').slice(0, 100),
-      tiers: res.tiers.map(t => ({ name: String(t.name || '').slice(0, 30), note: String(t.note || '').slice(0, 60), items: (t.items || []).map(x => String(x).slice(0, 48)).slice(0, 8) })),
+      format: fmt, ...body,
       check: (res._noSearch ? 'No live web check (free Gemini key): confirm the items and prices. ' : '') + String(res.check || ''), sources: (res._sources || []).slice(0, 5), createdAt: Date.now()
     };
     if (replaces && this.S.drafts[replaces]) this.S.drafts[replaces].status = 'skipped';
@@ -184,6 +207,7 @@ export class Agent {
     if (d.trend) lines.push('Trend post: X does not allow automated posts about trending topics, so post this one yourself. Save the image, tap "Open X with the text", attach the image and post.');
     else if (this.manual) lines.push(d.slot ? `I'll send it ready to post at ${this.slotLabel(d)}.` : 'Tap "Send it ready to post now" when you want it.');
     else lines.push(`Goes out: ${this.slotLabel(d)}`);
+    lines.push(`Format: ${FORMAT_NAMES[d.format || 'tier']}`);
     if (d.family) lines.push(`Topic family: ${d.family}${d.criterion ? ` · ranked by ${d.criterion}` : ''}`);
     if (d.check) lines.push(`Check: ${d.check}`);
     if (d.sources?.length) lines.push(`Sources: ${d.sources.slice(0, 3).join(' , ')}`);
@@ -440,17 +464,23 @@ export class Agent {
     // The X sign-in page sends you back with a code: paste it here (or the whole page address).
     if (!this.manual && (/[?&]code=/.test(text) || /^\/code\b/i.test(text))) return this.finishConnect(text);
     if (!text.startsWith('/')) return this.once('help:' + shortId(), () => this.replyHelper({ text }));
-    const [cmd, ...rest] = text.split(/\s+/); const arg = rest.join(' ').trim();
+    const [cmd, ...rest] = text.split(/\s+/); let arg = rest.join(' ').trim();
     switch (cmd.toLowerCase().replace(/@.*$/, '')) {
       case '/connect': return this.startConnect();
       case '/start': case '/help':
-        if (this.manual) return this.tg.text(null, `Manual mode: I make the posts, you post them on X.\n\n/new <topic> make a post now, e.g. /new ranking programming languages by job value\n/new make a post from the topic bank\n/idea <topic> add your own idea; it goes out next\n/today today's posts\n/topics which topics you rated best\n/ideas today's trending post ideas\n/scout check today's trends now and queue the best ideas\n/report weekly report now\n/pause and /resume\n\nWant a reply to someone's post? Send me a screenshot of it (or paste its text).\nWant ideas from what's trending on X? Send a screenshot of X's Trending tab with the caption: trends\n\n${this.statusText()}`);
+        if (this.manual) return this.tg.text(null, `Manual mode: I make the posts, you post them on X.\n\n/new <topic> make a post now, e.g. /new ranking programming languages by job value\n/new make a post from the topic bank\n/new curve <topic>, /new graph <topic>, /new iceberg <topic> pick the format\n/idea <topic> add your own idea; it goes out next\n/today today's posts\n/topics which topics and formats you rated best\n/ideas today's trending post ideas\n/scout check today's trends now and queue the best ideas\n/report weekly report now\n/pause and /resume\n\nWant a reply to someone's post? Send me a screenshot of it (or paste its text).\nWant ideas from what's trending on X? Send a screenshot of X's Trending tab with the caption: trends\n\n${this.statusText()}`);
         return this.tg.text(null, `Commands:\n/connect link your X account (once)\n/new <topic> make a post now, e.g. /new ranking programming languages by job value\n/new make a post from the topic bank\n/idea <topic> add your own idea; it goes out next\n/topics what's working and how many ideas are left\n/today see today's posts\n/watch @a @b watch accounts for fast replies\n/unwatch @a stop watching\n/list watched accounts\n/ideas today's trending post ideas\n/scout check today's trends now and queue the best ideas\n/report weekly report now\n/spend today's X spend\n/pause and /resume\n\n${this.statusText()}`);
       case '/new': {
+        // "/new curve chai", "/new iceberg", "/new graph side hustles": pick the format by its first word
+        const FW = { tier: 'tier', curve: 'curve', iq: 'curve', graph: 'matrix', matrix: 'matrix', iceberg: 'iceberg' };
+        const first = (arg.split(/\s+/)[0] || '').toLowerCase();
+        const newFormat = FW[first] || null;
+        if (newFormat) arg = arg.slice(first.length).trim();
         const { date, slot } = this.nextFreeSlot();
         if (arg && isBlocked(arg)) return this.tg.text(null, 'That touches a no-go topic (politics, religion, caste, crypto, medical, war). Pick another comparison.');
-        await this.tg.text(null, `Making a post${arg ? ` about "${arg}"` : ' from the topic bank'}…`);
-        return this.once('new', async () => this.makeDraft({ ...(arg ? { topic: arg, family: 'Your idea', research: RESEARCH_HINT.test(arg) } : await this.nextTopic()), date, slot }));
+        const what = newFormat ? FORMAT_NAMES[newFormat].toLowerCase() : 'post';
+        await this.tg.text(null, `Making ${/^[aeiou]/.test(what) ? 'an' : 'a'} ${what}${arg ? ` about "${arg}"` : ' from the topic bank'}…`);
+        return this.once('new', async () => { const next = arg ? { topic: arg, family: 'Your idea', research: RESEARCH_HINT.test(arg) } : await this.nextTopic(); return this.makeDraft({ ...next, format: newFormat || hintedFormat(next.topic, Object.keys(PROMPTS)) || 'tier', date, slot }); });
       }
       case '/scout': {
         await this.tg.text(null, 'Checking today\'s trends…');
@@ -466,7 +496,9 @@ export class Agent {
         const board = this.topics.leaderboard();
         const unit = this.manual ? 'average rating, 3 = great' : 'per 1,000 views';
         const lines = board.length ? board.map(([f, v]) => `${f}: ${v.avg} ${unit} (${v.n} posts)`).join('\n') : (this.manual ? 'No ratings yet. A day after you post, I ask how it did.' : 'No scores yet. Scores appear a day after the first posts go out.');
-        return this.tg.text(null, `${this.manual ? 'What\'s working (your ratings)' : 'What\'s working (bookmarks + replies per 1,000 views)'}:\n${lines}\n\nIdeas left in the bank: ${this.topics.fresh().length}`);
+        const fs_ = formatScores(this.S.drafts);
+        const fmtLines = Object.keys(FORMAT_NAMES).filter(f => this.formatsCfg().enabled.includes(f) || fs_[f]).map(f => `${FORMAT_NAMES[f]}: ${fs_[f] ? `${fs_[f].avg} ${unit} (${fs_[f].n} posts)` : 'not rated yet'}`).join('\n');
+        return this.tg.text(null, `${this.manual ? 'What\'s working (your ratings)' : 'What\'s working (bookmarks + replies per 1,000 views)'}:\n${lines}\n\nFormats:\n${fmtLines}\n\nIdeas left in the bank: ${this.topics.fresh().length}`);
       }
       case '/today': {
         const c = this.clock();
@@ -520,7 +552,7 @@ export class Agent {
       case 's': if (!d) break; d.status = 'skipped'; this.save(); await this.tg.setButtons(null, d.msgId, [[{ text: '🗑 Skipped', callback_data: 'noop' }]]); return this.tg.answer(q.id, 'Skipped');
       case 'e': if (!d) break; this.S.awaitEdit = d.id; this.save(); await this.tg.answer(q.id); return this.tg.text(null, 'Send the new first line for this post.');
       case 'n': if (!d) break; this.tg.answer(q.id, 'Making a new version…'); await this.tg.setButtons(null, d.msgId, [[{ text: '🔁 Replaced by a new version', callback_data: 'noop' }]]);
-        return this.once('new:' + d.id, () => this.makeDraft({ category: d.category, topic: d.topic || null, family: d.family, criterion: d.criterion, research: d.research, trend: d.trend, date: d.date, slot: d.slot, replaces: d.id }));
+        return this.once('new:' + d.id, () => this.makeDraft({ category: d.category, topic: d.topic || null, family: d.family, criterion: d.criterion, research: d.research, trend: d.trend, date: d.date, slot: d.slot, replaces: d.id, format: d.format || 'tier' }));
       case 'r': {
         const a = this.S.alerts[id]; if (!a) break;
         this.tg.answer(q.id, 'Writing another…');

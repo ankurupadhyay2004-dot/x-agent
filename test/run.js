@@ -11,6 +11,7 @@ import { Agent } from '../src/agent.js';
 import { renderTierList } from '../src/render.js';
 import { Store, loadConfig } from '../src/util.js';
 import { Scout, parseTrendsRss } from '../src/scout.js';
+import { pickFormats, hintedFormat } from '../src/formats.js';
 
 const results = [];
 const check = (name, fn) => { try { fn(); results.push(['PASS', name]); } catch (e) { results.push(['FAIL', name, e.message]); } };
@@ -285,6 +286,51 @@ await new Promise(r => setTimeout(r, 700)); // let the agent's poll loop finish
   await s.onUpdate({ message: { message_id: 21, from: { id: +OWNER }, chat: { id: +OWNER }, text: '/scout' } }); await sIdle();
   check('scout: if the trend feed is down it says so and leaves your queue alone', () => { assert.ok(sSent().some(x => (x.text || '').startsWith("Trend scout: couldn't read today's trends"))); assert.equal(sstore.data.bank.length, bankSize); });
   s.stop();
+}
+
+// 16d) FORMATS: tier lists, bell curves, 2x2 graphs and icebergs, rotated and rated
+{
+  check('formats: a day of 5 keeps 2 tier lists and tests each new format once', () => { const f = pickFormats(5, { cfg: { enabled: ['tier', 'curve', 'matrix', 'iceberg'], tier_min_per_day: 2 } }); assert.equal(f.filter(x => x === 'tier').length, 2); assert.deepEqual(f.filter(x => x !== 'tier').sort(), ['curve', 'iceberg', 'matrix']); });
+  check('formats: once rated, it leans toward the format you rate best', () => {
+    const drafts = {}; let k = 0; const add = (format, score, n) => { for (let i = 0; i < n; i++) drafts['d' + k++] = { format, score, postedAt: '2026-12-0' + (i + 1), status: 'posted_by_hand' }; };
+    add('curve', 3, 4); add('matrix', 1, 4); add('iceberg', 1, 4); add('tier', 2, 4);
+    let seed = 42; const rand = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+    const picks = []; for (let i = 0; i < 300; i++) picks.push(...pickFormats(3, { cfg: { enabled: ['tier', 'curve', 'matrix', 'iceberg'], tier_min_per_day: 0, explore_share: 0.3 }, drafts, rand }));
+    const count = f => picks.filter(x => x === f).length;
+    assert.ok(count('curve') > count('matrix') && count('curve') > count('iceberg'));
+  });
+  check('formats: a topic can ask for its format in words', () => { assert.equal(hintedFormat('Books that can change your life, ranked S tier to worst', ['tier', 'curve']), 'tier'); assert.equal(hintedFormat('The chai iceberg', ['tier', 'iceberg']), 'iceberg'); assert.equal(hintedFormat('Side hustles on a 2x2 graph', ['matrix']), 'matrix'); assert.equal(hintedFormat('Habits ranked by IQ', ['curve']), 'curve'); assert.equal(hintedFormat('Chai styles', ['tier']), null); });
+
+  const fcfg = { ...loadConfig(), mode: 'manual', post_times: ['10:30', '12:30', '16:00', '19:30', '22:00'], drafts_at: '07:00', trends: { enabled: false }, weekly_report: { enabled: false }, scout: { enabled: false }, formats: { enabled: ['tier', 'curve', 'matrix', 'iceberg'], tier_min_per_day: 2 } };
+  let fNow = new Date('2026-12-14T01:31:00Z'); // 7:01 AM in India
+  const fstore = new Store(path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'xagent-f-')), 'state.json'));
+  const fenv = { GEMINI_API_KEY: 'g', GEMINI_API_BASE: mock.base, TELEGRAM_API_BASE: mock.base, TELEGRAM_BOT_TOKEN: 'tok', TELEGRAM_OWNER_ID: OWNER };
+  const F = new Agent({ cfg: fcfg, store: fstore, x: new XClient(fenv), tg: new Telegram(fenv), ai: new AI(fenv, fcfg), render: d => renderTierList(d, { executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome' }), now: () => fNow });
+  F.rand = () => 0.99;
+  const sentBefore = sent().length; const fSent = () => sent().slice(sentBefore);
+  const fIdle = () => waitFor(() => F.jobs.size === 0, 60000);
+  F.topics.add([{ topic: 'Books that can change your life, ranked S tier to worst', family: 'Your idea', mine: true }], { front: true });
+  F.topics.add([{ topic: 'SKIPME supplements', family: 'Your idea', mine: true }], { front: true });
+  await F.tick(); await new Promise(r => setTimeout(r, 200)); await fIdle();
+  const drafts = Object.values(fstore.data.drafts).filter(d => d.status !== 'skipped').sort((a, b) => a.slot.localeCompare(b.slot));
+  const photos = fSent().filter(x => x.method === 'sendPhoto');
+  check('formats: the morning plan fills all 5 slots with a mix of formats', () => { assert.equal(drafts.length, 5); assert.deepEqual(drafts.map(d => d.format).sort(), ['curve', 'iceberg', 'matrix', 'tier', 'tier']); });
+  check('formats: every format is drawn as an image', () => { assert.equal(photos.length, 5); assert.ok(photos.every(p => p.hasPng)); });
+  check('formats: the caption says which format it is', () => { for (const n of ['Format: Bell curve', 'Format: 2x2 graph', 'Format: Iceberg', 'Format: Tier list']) assert.ok(photos.some(p => p.text.includes(n)), n); });
+  check('formats: a failing idea is skipped and the day still fills up (with a heads-up)', () => { assert.equal(drafts[0].topic, 'Books that can change your life, ranked S tier to worst'); assert.ok(fSent().some(x => (x.text || '').startsWith('Heads up: I skipped 1 idea'))); });
+  check('formats: "ranked S tier" in your idea keeps it a tier list', () => assert.equal(drafts[0].format, 'tier'));
+  const curveD = drafts.find(d => d.format === 'curve');
+  check('formats: a bell curve stores its three zones', () => { assert.equal(curveD.zones.length, 3); assert.equal(curveD.zones[0].verdict, '0% chance'); assert.ok(curveD.zones[2].items.includes('asymmetric bets')); });
+  const mcb = (data) => F.onButton({ id: 'cb' + Math.random(), from: { id: +OWNER }, message: { message_id: 1 }, data });
+  await mcb(`n:${curveD.id}`); await fIdle();
+  check('formats: "New version" keeps the format', () => { const v = Object.values(fstore.data.drafts).filter(d => d.slot === curveD.slot && d.status !== 'skipped'); assert.equal(v.length, 1); assert.equal(v[0].format, 'curve'); assert.notEqual(v[0].id, curveD.id); });
+  await F.onUpdate({ message: { message_id: 30, from: { id: +OWNER }, chat: { id: +OWNER }, text: '/new iceberg chai' } }); await fIdle();
+  check('formats: /new iceberg chai makes an iceberg', () => { assert.ok(fSent().some(x => (x.text || '') === 'Making an iceberg about "chai"…')); assert.ok(Object.values(fstore.data.drafts).some(d => d.format === 'iceberg' && d.topic === 'chai')); });
+  await F.onUpdate({ message: { message_id: 31, from: { id: +OWNER }, chat: { id: +OWNER }, text: '/new curve BROKEN topic' } }); await fIdle();
+  check('formats: if a new format comes out broken it falls back to a tier list', () => { const d = Object.values(fstore.data.drafts).find(x => x.topic === 'BROKEN topic'); assert.ok(d); assert.equal(d.format, 'tier'); assert.ok(d.tiers.length >= 3); });
+  await F.onUpdate({ message: { message_id: 32, from: { id: +OWNER }, chat: { id: +OWNER }, text: '/topics' } }); await fIdle();
+  check('formats: /topics lists the formats being tested', () => assert.ok(fSent().some(x => (x.text || '').includes('Formats:\nTier list:') && x.text.includes('Bell curve: not rated yet'))));
+  F.stop();
 }
 
 // 17) Claiming the bot with the setup link (no need to look up your Telegram id)

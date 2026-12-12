@@ -112,6 +112,17 @@ Web research for product and price topics uses Google Search through Gemini, whi
 | `/spend` | Today's X spend |
 | `/pause` / `/resume` | Stop or restart posting and alerts |
 
+## Post formats
+
+The bot rotates four formats and learns which one you rate best:
+
+- **Tier list**: S tier to worst, 4 or 5 rows.
+- **Bell curve**: the "ranked by IQ" meme. Left tail = what beginners fall for, middle = solid mainstream advice, right tail = what experts do.
+- **2x2 graph**: things plotted on two axes (for example effort vs payoff) with four named boxes.
+- **Iceberg**: five levels, from what everyone knows down to what almost nobody knows.
+
+Each morning it keeps 2 tier lists and tests the other formats; once each has a couple of ratings it leans toward the ones you rate Great. Your own idea can pick its format in words ("... ranked S tier", "... iceberg", "... on a 2x2 graph", "... ranked by IQ"), and `/new curve <topic>`, `/new graph <topic>` or `/new iceberg <topic>` make one on demand. If a new format comes out broken, the bot falls back to a tier list. Settings: `formats` in `config.json`.
+
 ## Trend scout
 
 Every morning at 6:30 (before the 7:00 drafts) the bot reads Google Trends' public "Trending now" feeds for India and the US, drops anything on the no-go list (politics, tragedies, people's private lives and so on), and turns the best trends into 2 tier-list ideas. They go into the queue right after your own `/idea` topics, and you get a short silent report of what's hot and what it left out.

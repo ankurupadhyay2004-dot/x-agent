@@ -14,6 +14,20 @@ export function postScore(m) {
   return +(((m.bookmark_count || 0) + (m.reply_count || 0) + (m.quote_count || 0)) / m.impression_count * 1000).toFixed(2);
 }
 
+// Average score of the last 10 scored posts per group (topic family, or post format).
+export function scoresBy(drafts, keyOf) {
+  const by = {};
+  const scored = Object.values(drafts).filter(d => keyOf(d) && d.score != null).sort((a, b) => (a.postedAt || '').localeCompare(b.postedAt || ''));
+  for (const d of scored) (by[keyOf(d)] ||= []).push(d.score);
+  const out = {};
+  for (const [f, list] of Object.entries(by)) {
+    const last = list.slice(-10);
+    out[f] = { avg: +(last.reduce((s, x) => s + x, 0) / last.length).toFixed(2), n: list.length };
+  }
+  return out;
+}
+export const formatScores = drafts => scoresBy(drafts, d => d.format || 'tier');
+
 export function familyScores(drafts) {
   const by = {};
   const scored = Object.values(drafts).filter(d => d.family && d.score != null).sort((a, b) => (a.postedAt || '').localeCompare(b.postedAt || ''));

@@ -62,7 +62,21 @@ export function startMock() {
     if (p.includes(':generateContent')) {
       const prompt = body.contents[0].parts[0].text;
       let out;
-      if (prompt.includes('TREND SCOUT')) {
+      const topicLine = (prompt.match(/Topic: (.*)/) || [])[1] || '';
+      if (topicLine.includes('SKIPME')) out = { hook: 'SKIP' };
+      else if (prompt.startsWith('BELL CURVE POST')) {
+        out = topicLine.includes('BROKEN') ? { hook: 'everything, ranked by IQ:' } : { hook: `everything people do about ${topicLine || 'life'}, ranked by IQ:`, question: 'Where are you on this curve?',
+          low: { verdict: '0% chance', items: ['hustle quotes', 'vision boards', '5am cold plunges', 'buying courses', 'waiting to feel ready'] },
+          mid: { verdict: 'average', items: ['Atomic Habits', 'compound interest', 'deep work', 'the 80/20 rule', 'sleeping 8 hours'] },
+          high: { verdict: '0.01%', items: ['asymmetric bets', 'taste as a moat', 'saying no', 'leverage', 'patience'] }, check: 'Check the book names' };
+      } else if (prompt.startsWith('MATRIX POST')) {
+        out = { hook: `Every ${topicLine || 'side hustle'}, mapped by effort and payoff:`, question: 'Which one is in the wrong box?', x: { low: 'Low effort', high: 'High effort' }, y: { low: 'Low payoff', high: 'High payoff' },
+          quadrants: { tl: 'Free lunch', tr: 'Worth it', bl: 'Time pass', br: 'Trap' },
+          items: [['Tutoring', 40, 60], ['YouTube', 85, 75], ['Dropshipping', 70, 25], ['Surveys', 15, 10], ['SaaS', 92, 88], ['Newsletter', 72, 70], ['Referral links', 12, 30], ['Data entry', 35, 15]].map(([name, x, y]) => ({ name, x, y })), check: 'Check the placements' };
+      } else if (prompt.startsWith('ICEBERG POST')) {
+        out = { hook: `The ${topicLine || 'chai'} iceberg. How deep do you go?`, question: 'What did I miss at the bottom?',
+          levels: [['Everyone knows', ['Masala chai', 'Cutting chai']], ['Regulars know', ['Irani chai', 'Sulaimani']], ['Chai nerds', ['CTC vs orthodox', 'Noon chai is pink']], ['Tea tasters', ['Second flush', 'Tippy grades']], ['Almost nobody', ['Kolkata tea auctions', 'Oxidation, not fermentation']]].map(([name, items]) => ({ name, items })), check: 'Check the facts' };
+      } else if (prompt.includes('TREND SCOUT')) {
         const img = body.contents[0].parts.find(x => x.inlineData);
         out = img
           ? { summary: 'Winter and cricket all over X', ideas: [{ topic: 'Ranking winter snacks by comfort', family: 'Food and everyday life', criterion: 'comfort', trend: '#WinterIsHere' }], skipped: [] }

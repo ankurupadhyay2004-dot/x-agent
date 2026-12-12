@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  /* Iceberg card for X posts. window.DATA = { title, subtitle, stamp, levels:[{name, items:[]}] (surface first), footer, handle } */
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1600px; }
+  body { font-family: "Inter", "Helvetica Neue", Arial, sans-serif; }
+  .card { position: relative; width: 1600px; height: 1100px; background: #FBFAF7; color: #1C1B19; overflow: hidden; }
+  .head { position: absolute; left: 60px; right: 60px; top: 40px; display: flex; justify-content: space-between; align-items: flex-start; gap: 40px; z-index: 3; }
+  h1 { font-size: 46px; line-height: 1.08; letter-spacing: -0.02em; font-weight: 800; max-width: 1240px; }
+  .sub { font-size: 22px; color: #6B675F; margin-top: 8px; font-weight: 500; }
+  .stamp { font-size: 20px; font-weight: 700; color: #6B675F; white-space: nowrap; border: 2px solid #D9D4C8; border-radius: 999px; padding: 10px 18px; }
+  .band { position: absolute; left: 0; right: 0; z-index: 2; }
+  .band .name { position: absolute; left: 60px; width: 230px; top: 50%; transform: translateY(-50%); font-size: 22px; font-weight: 800; line-height: 1.15; }
+  .band .name small { display: block; font-size: 16px; font-weight: 600; opacity: .75; margin-top: 4px; }
+  .band .items { position: absolute; left: 400px; width: 800px; top: 50%; transform: translateY(-50%); display: flex; flex-wrap: wrap; justify-content: center; gap: 10px 28px; }
+  .band .items span { font-size: 23px; font-weight: 600; line-height: 1.15; }
+  svg { position: absolute; left: 0; top: 0; z-index: 1; }
+  .foot { position: absolute; left: 60px; right: 60px; bottom: 22px; display: flex; justify-content: space-between; font-size: 20px; font-weight: 600; color: #C9D8E6; z-index: 3; }
+</style>
+</head>
+<body>
+<div class="card" id="card"></div>
+<script>
+  const D = window.DATA;
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const levels = (D.levels || []).slice(0, 6);
+  const W = 1600, H = 1100, TOP = 150, WATER = 330, BOTTOM = 1060;
+  const n = Math.max(1, levels.length - 1);
+  const bandH = (BOTTOM - WATER) / n;
+  // first level sits above the water (the tip); the rest are bands that get darker as they go down
+  const shades = ['#D7E9F5', '#9CC6E2', '#5E9CC8', '#2F6FA3', '#174A78', '#0B2A4A'];
+  const textColor = i => i <= 1 ? '#11314F' : '#F2F7FB';
+  const berg = `M 800 ${TOP + 24} L 905 ${TOP + 92} L 980 ${WATER - 40} L 1040 ${WATER} L 1250 ${WATER + 160} L 1330 ${WATER + 420} L 1210 ${BOTTOM - 120} L 1000 ${BOTTOM - 30} L 600 ${BOTTOM - 30} L 390 ${BOTTOM - 120} L 270 ${WATER + 420} L 350 ${WATER + 160} L 560 ${WATER} L 620 ${WATER - 40} L 695 ${TOP + 92} Z`;
+  const svg = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
+    <defs><clipPath id="under"><rect x="0" y="${WATER}" width="${W}" height="${H - WATER}"/></clipPath></defs>
+    ${levels.slice(1).map((_, i) => `<rect x="0" y="${WATER + i * bandH}" width="${W}" height="${bandH + 1}" fill="${shades[i + 1]}"/>`).join('')}
+    <rect x="0" y="${BOTTOM}" width="${W}" height="${H - BOTTOM}" fill="${shades[Math.min(5, levels.length)]}"/>
+    <path d="${berg}" fill="#FFFFFF" opacity=".95"/>
+    <path d="${berg}" fill="#BFDDF0" opacity=".35" clip-path="url(#under)"/>
+    <path d="${berg}" fill="none" stroke="#7FB3D8" stroke-width="3"/>
+    <line x1="0" y1="${WATER}" x2="${W}" y2="${WATER}" stroke="#2F6FA3" stroke-width="4"/>
+  </svg>`;
+  const bandTop = i => i === 0 ? TOP + 70 : WATER + (i - 1) * bandH;
+  const bandHeight = i => i === 0 ? WATER - TOP - 70 : bandH;
+  document.getElementById('card').innerHTML = `${svg}
+    <div class="head"><div><h1>${esc(D.title)}</h1>${D.subtitle ? `<div class="sub">${esc(D.subtitle)}</div>` : ''}</div>${D.stamp ? `<div class="stamp">${esc(D.stamp)}</div>` : ''}</div>
+    ${levels.map((l, i) => `<div class="band" style="top:${bandTop(i)}px;height:${bandHeight(i)}px;color:${textColor(i)}">
+      <div class="name">${esc(l.name || '')}<small>Level ${i + 1}</small></div>
+      <div class="items">${(l.items || []).slice(0, 6).map(t => `<span style="color:${i <= 1 ? '#11314F' : '#0B2238'}">${esc(t)}</span>`).join('')}</div></div>`).join('')}
+    <div class="foot"><span>${esc(D.footer || '')}</span><span>${esc(D.handle || '')}</span></div>`;
+  document.getElementById('card').dataset.ready = '1';
+</script>
+</body>
+</html>

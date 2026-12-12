@@ -76,6 +76,16 @@
     "ideas_from_screenshot": 3,
     "silent": true
   },
+  "formats": {
+    "enabled": [
+      "tier",
+      "curve",
+      "matrix",
+      "iceberg"
+    ],
+    "tier_min_per_day": 2,
+    "explore_share": 0.3
+  },
   "weekly_report": {
     "enabled": true,
     "day": "Sunday",

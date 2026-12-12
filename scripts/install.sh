@@ -12,7 +12,7 @@ echo "1/5 Installing system packages and Node.js 22..."
 $SUDO apt-get update -y
 $SUDO apt-get install -y git curl ca-certificates
 if ! command -v node >/dev/null || [ "$(node -v | cut -c2- | cut -d. -f1)" -lt 20 ]; then
-  curl -fsSL https://deb.nodesource.com/setup_22.x | $SUDO -E bash -
+  if [ -n "$SUDO" ]; then curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -; else curl -fsSL https://deb.nodesource.com/setup_22.x | bash -; fi
   $SUDO apt-get install -y nodejs
 fi
 

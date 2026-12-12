@@ -330,6 +330,20 @@ await new Promise(r => setTimeout(r, 700)); // let the agent's poll loop finish
   check('formats: /new iceberg chai makes an iceberg', () => { assert.ok(fSent().some(x => (x.text || '') === 'Making an iceberg about "chai"…')); assert.ok(Object.values(fstore.data.drafts).some(d => d.format === 'iceberg' && d.topic === 'chai')); });
   await F.onUpdate({ message: { message_id: 31, from: { id: +OWNER }, chat: { id: +OWNER }, text: '/new curve BROKEN topic' } }); await fIdle();
   check('formats: if a new format comes out broken it falls back to a tier list', () => { const d = Object.values(fstore.data.drafts).find(x => x.topic === 'BROKEN topic'); assert.ok(d); assert.equal(d.format, 'tier'); assert.ok(d.tiers.length >= 3); });
+  // the editor and the critic
+  const gemBefore = mock.log.length;
+  await F.onUpdate({ message: { message_id: 40, from: { id: +OWNER }, chat: { id: +OWNER }, text: '/new PLANMATRIX Sam Altman style rules' } }); await fIdle();
+  const pm = Object.values(fstore.data.drafts).find(x => x.topic === 'PLANMATRIX Sam Altman style rules');
+  check('brain: the editor can switch the format when it fits better (good advice -> 2x2, not a D tier)', () => { assert.equal(pm.format, 'matrix'); assert.ok(pm.plan.angle.includes('mapped by how hard')); });
+  check('brain: the writer is told the plan and the exact count', () => { const w = mock.log.slice(gemBefore).find(l => l.path.includes(':generateContent') && l.body.contents[0].parts[0].text.startsWith('MATRIX POST')); assert.ok(w.body.contents[0].parts[0].text.includes("Editor's plan, follow it: Every rule mapped") && w.body.contents[0].parts[0].text.includes('Use exactly 8 items.')); });
+  check('brain: the draft shows the angle', () => assert.ok(fSent().some(x => (x.text || '').includes('🧠 Angle: Every rule mapped by how hard it is'))));
+  await F.onUpdate({ message: { message_id: 41, from: { id: +OWNER }, chat: { id: +OWNER }, text: '/new PLANLABELS rules' } }); await fIdle();
+  const pl = Object.values(fstore.data.drafts).find(x => x.topic === 'PLANLABELS rules');
+  check('brain: tier labels fit the angle instead of always S to D', () => assert.deepEqual(pl.tiers.map(t => t.name), ['Do this first', 'This year', 'Later']));
+  await F.onUpdate({ message: { message_id: 42, from: { id: +OWNER }, chat: { id: +OWNER }, text: '/new tier REVIEWFIX things' } }); await fIdle();
+  const rf = Object.values(fstore.data.drafts).find(x => x.topic === 'REVIEWFIX things');
+  check('brain: the critic can fix a draft before you see it', () => { assert.equal(rf.hook, 'Ranking REVIEWFIX things, fixed by the critic'); assert.equal(rf.reviewed, 'fixed'); assert.equal(rf.caption.split('\n')[0], 'Fixed caption line one'); });
+  check('brain: a format you ask for by name stays fixed', () => assert.equal(rf.format, 'tier'));
   await F.onUpdate({ message: { message_id: 32, from: { id: +OWNER }, chat: { id: +OWNER }, text: '/topics' } }); await fIdle();
   check('formats: /topics lists the formats being tested', () => assert.ok(fSent().some(x => (x.text || '').includes('Formats:\nTier list:') && x.text.includes('Bell curve: not rated yet'))));
   F.stop();

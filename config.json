@@ -86,6 +86,10 @@
     "tier_min_per_day": 2,
     "explore_share": 0.3
   },
+  "brain": {
+    "plan": true,
+    "review": true
+  },
   "weekly_report": {
     "enabled": true,
     "day": "Sunday",

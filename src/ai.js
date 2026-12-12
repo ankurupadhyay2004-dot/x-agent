@@ -55,14 +55,59 @@ export class AI {
 }
 
 /* ---------- prompts ---------- */
-export function tierListPrompt({ cfg, category, topic, criterion, research, avoid, dateText }) {
+
+// The editor's plan, passed to the writer.
+const planLine = plan => plan?.angle ? `Editor's plan, follow it: ${plan.angle}${plan.criterion ? ` Criterion: ${plan.criterion}.` : ''}${plan.count ? ` Use exactly ${plan.count} items.` : ''}\n` : '';
+
+const FORMAT_GUIDE = {
+  tier: 'tier list: items differ clearly on one criterion, best at the top',
+  curve: '"IQ bell curve": what beginners, average people and experts each reach for on the topic',
+  matrix: '2x2 graph: items plotted on two axes that trade off (for example effort vs payoff)',
+  iceberg: 'iceberg: five levels from what everyone knows down to what almost nobody knows'
+};
+
+// Step 1, the editor: pick the angle, format, labels and item count before anything is written.
+export function planPrompt({ cfg, topic, category, criterion, suggested = 'tier', locked = false, enabled = ['tier'] }) {
+  return `POST PLANNER. You are the editor of an X account that posts one infographic at a time for ${cfg.audience}. Plan ONE post.
+${topic ? `Topic: ${topic}` : `Category: ${category} (pick one specific topic in it)`}
+${criterion ? `Suggested criterion: ${criterion}` : ''}
+Formats: ${enabled.map(f => `${f} = ${FORMAT_GUIDE[f]}`).join('; ')}.
+${locked ? `The format is fixed: ${suggested}.` : `Suggested format: ${suggested}. Use it only if it fits this topic well; otherwise pick the format that fits best.`}
+
+Think before you choose:
+1. What would this audience actually want to compare here, and where is the real disagreement? A good angle makes people save the post and reply "you put X too low".
+2. Match the format to the content: tier when items clearly differ in quality on one criterion; curve when beginners, average people and experts approach it differently; matrix when items trade off on two dimensions, or when every item is good but differs in cost and payoff; iceberg when the topic goes from well known to obscure.
+3. Respect the material. If every item is good advice (a respected person's principles, a classic book list), never label any of it bad or "worst": rank by something where the bottom is not bad (do first vs later, underrated vs overrated, hardest vs easiest), or map it on a 2x2.
+4. Use the number of items the content really has. If the topic is a fixed list (13 rules, 7 habits), use all of them. Otherwise pick a natural count between 8 and 16; do not default to 13.
+5. For a tier list, pick labels that match the angle: S, A, B, C, D only when lower tiers really are worse; otherwise 3 to 5 short labels such as "Do this first", "This year", "Later" (each at most 14 characters).
+
+Return ONLY JSON:
+{"format": "one of: ${enabled.join(', ')}", "angle": "one sentence: what is compared, for whom, by what", "criterion": "the ranking criterion, or the two axes", "tier_labels": ["only for a tier list, top to bottom"], "count": the number of items, "why": "one short sentence on why this angle and format fit"}`;
+}
+
+// Step 3, the critic: check the draft like a sharp, skeptical reader and fix it.
+export function reviewPrompt({ cfg, format, plan, draft }) {
+  return `POST REVIEW. You are a sharp editor checking a draft ${FORMAT_GUIDE[format] || format} post for X before it goes to ${cfg.audience}.
+${plan?.angle ? `The plan: ${plan.angle}${plan.criterion ? ` Criterion: ${plan.criterion}.` : ''}` : ''}
+Draft as JSON:
+${JSON.stringify(draft)}
+
+Check it like a smart, skeptical reader:
+- Does every placement follow the criterion? Would an informed person agree with most placements, with one placement worth arguing about?
+- Does any label call a good item bad? Does any item not fit the hook? Is anything false or made up?
+- Is the hook specific and true to the content (right count, no exaggeration)?
+- Is the caption sharp, and does its opinion match the image?
+If it is already good, return {"ok": true}. Otherwise return the corrected post as the same JSON shape with every field, and nothing else.`;
+}
+export function tierListPrompt({ cfg, category, topic, criterion, research, avoid, dateText, plan }) {
+  const labels = Array.isArray(plan?.tier_labels) && plan.tier_labels.length >= 3 ? plan.tier_labels.slice(0, 6) : null;
   const noGo = cfg.topics?.no_go || [];
   return `You write viral tier-list posts for X (Twitter) for ${cfg.audience}.
 Today is ${dateText}.
 ${topic ? `Topic: ${topic}${criterion ? `\nRank by: ${criterion}` : ''}` : `Category: ${category}\nPick ONE fresh, specific comparison in this category that a lot of people would want to save and argue about.`}
 ${avoid.length ? `Do not repeat these earlier posts:\n- ${avoid.slice(-25).join('\n- ')}` : ''}
 
-Format to copy: a one-line hook like "Ranking ___ by ___" with a number in it when natural, and an image with 4 or 5 tiers from best to worst (S, A, B, C, D), 10 to 15 items in total.
+${planLine(plan)}Format to copy: a one-line hook like "Ranking ___ by ___" with a number in it when natural, and an image with ${labels ? `${labels.length} tiers named, top to bottom: ${labels.join(' / ')}` : '4 or 5 tiers from best to worst (S, A, B, C, D)'}, ${plan?.count ? `${plan.count} items in total` : '8 to 16 items in total (pick the natural number, do not default to 13)'}.
 Every item must fit the hook exactly: if the hook says "daily habits", every item is something done daily. Make items specific and concrete, not vague.
 Put one placement most people will disagree with, but only if you can defend it. Keep one obvious pick everyone agrees with.
 ${research ? `This topic needs real, current facts. Use Google Search. Only include things that really exist now; for products, ones sold in India now, with a typical price in rupees, written as "Brand Product (₹price)". If you are not sure something exists or its price, leave it out.` : `Use well-known, accurate ideas. No made-up studies, no health or medical claims, no named real people unless the fact is widely known.`}
@@ -73,18 +118,19 @@ Return ONLY JSON:
   "hook": "the first line of the post, at most 90 characters, no hashtags, no emojis",
   "question": "a second line that invites replies or sharing, at most 80 characters, e.g. What would you move? or Send this to someone who ranks X too high",
   "subtitle": "one short line under the title on the image, at most 70 characters",
-  "tiers": [ { "name": "S, A, B, C or D", "note": "what this tier means, at most 40 characters", "items": ["2 to 4 items. Each starts with ONE fitting emoji and a space, then at most 30 characters, e.g. \"🛌 Same bedtime every night\""] } ],
+  "tiers": [ { "name": "${labels ? 'the tier name from the plan' : 'S, A, B, C or D'}", "note": "what this tier means, at most 40 characters", "items": ["1 to 6 items. Each starts with ONE fitting emoji and a space, then at most 30 characters, e.g. \"🛌 Same bedtime every night\""] } ],
   "caption": "the text that goes above the image on X: 2 or 3 short lines, at most 240 characters. Line 1 hooks curiosity (it can match the image title). Line 2 is one sharp, defensible opinion about a placement. Line 3 is a question that invites replies. No hashtags, no links, no emojis",
   "check": "the one specific name, number or fact in this post most worth double-checking before posting, in at most 90 characters, or Nothing to check"
 }`;
 }
 
 // "IQ bell curve" format: one image, three zones (left tail, middle, right tail) of ideas people reach for.
-export function curvePrompt({ cfg, category, topic, research, avoid, dateText }) {
+export function curvePrompt({ cfg, category, topic, research, avoid, dateText, plan }) {
   const noGo = cfg.topics?.no_go || [];
   return `BELL CURVE POST. You write viral "IQ bell curve" posts for X (Twitter) for ${cfg.audience}.
 Today is ${dateText}.
 ${topic ? `Topic: ${topic}` : `Category: ${category}\nPick ONE topic in this category that a lot of people try to get better at.`}
+${planLine(plan)}
 ${avoid.length ? `Do not repeat these earlier posts:\n- ${avoid.slice(-25).join('\n- ')}` : ''}
 
 The format is one image: a bell curve split into three zones, and each zone lists the ideas, habits, tools, books or beliefs people at that level reach for on this topic.
@@ -110,11 +156,12 @@ Return ONLY JSON:
 }
 
 // 2x2 graph format: items plotted on two axes, four named quadrants.
-export function matrixPrompt({ cfg, category, topic, research, avoid, dateText }) {
+export function matrixPrompt({ cfg, category, topic, research, avoid, dateText, plan }) {
   const noGo = cfg.topics?.no_go || [];
   return `MATRIX POST. You write viral 2x2 graph posts for X (Twitter) for ${cfg.audience}.
 Today is ${dateText}.
 ${topic ? `Topic: ${topic}` : `Category: ${category}\nPick ONE fresh, specific topic in this category that people love to compare.`}
+${planLine(plan)}
 ${avoid.length ? `Do not repeat these earlier posts:\n- ${avoid.slice(-25).join('\n- ')}` : ''}
 
 The format is one image: a 2x2 graph. Pick two axes that create real tension (for example cost vs payoff, effort vs reward, hype vs actually useful), name the four quadrants with short punchy labels, and plot 12 to 16 well-known things from the topic on it.
@@ -137,11 +184,12 @@ Return ONLY JSON:
 }
 
 // Iceberg format: levels from what everyone knows (the tip) down to what almost nobody knows.
-export function icebergPrompt({ cfg, category, topic, research, avoid, dateText }) {
+export function icebergPrompt({ cfg, category, topic, research, avoid, dateText, plan }) {
   const noGo = cfg.topics?.no_go || [];
   return `ICEBERG POST. You write viral iceberg-chart posts for X (Twitter) for ${cfg.audience}.
 Today is ${dateText}.
 ${topic ? `Topic: ${topic}` : `Category: ${category}\nPick ONE topic in this category with surprising depth.`}
+${planLine(plan)}
 ${avoid.length ? `Do not repeat these earlier posts:\n- ${avoid.slice(-25).join('\n- ')}` : ''}
 
 The format is one image: an iceberg with 5 levels. Level 1 (above the water) is what everyone knows about the topic. Each level down is more niche, surprising or expert. Level 5 is what almost nobody knows but is true and interesting.

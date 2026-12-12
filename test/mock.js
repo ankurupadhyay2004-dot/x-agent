@@ -63,7 +63,14 @@ export function startMock() {
       const prompt = body.contents[0].parts[0].text;
       let out;
       const topicLine = (prompt.match(/Topic: (.*)/) || [])[1] || '';
-      if (topicLine.includes('SKIPME')) out = { hook: 'SKIP' };
+      if (prompt.startsWith('POST PLANNER')) {
+        const sug = (prompt.match(/(?:Suggested format|The format is fixed): (\w+)/) || [])[1] || 'tier';
+        out = topicLine.includes('PLANMATRIX') ? { format: 'matrix', angle: 'Every rule mapped by how hard it is and how much it pays off.', criterion: 'effort vs payoff', count: 8, why: 'All good advice: a 2x2 avoids calling any of it bad.' }
+          : topicLine.includes('PLANLABELS') ? { format: 'tier', angle: 'Which rules to act on first.', criterion: 'what to do first', tier_labels: ['Do this first', 'This year', 'Later'], count: 7, why: 'Good advice ranked by order, not quality.' }
+          : { format: sug, angle: `A sharp take on ${topicLine || 'the topic'}.`, criterion: 'impact', tier_labels: [], count: null, why: 'fits' };
+      } else if (prompt.startsWith('POST REVIEW')) {
+        out = prompt.includes('REVIEWFIX') ? { hook: 'Ranking REVIEWFIX things, fixed by the critic', question: 'Agree?', caption: 'Fixed caption line one\nSecond line\nAgree?', tiers: [{ name: 'S', items: ['🔥 Better A', 'B'] }, { name: 'A', items: ['C', 'D'] }, { name: 'B', items: ['E'] }], check: 'Nothing to check' } : { ok: true };
+      } else if (topicLine.includes('SKIPME')) out = { hook: 'SKIP' };
       else if (prompt.startsWith('BELL CURVE POST')) {
         out = topicLine.includes('BROKEN') ? { hook: 'everything, ranked by IQ:' } : { hook: `everything people do about ${topicLine || 'life'}, ranked by IQ:`, question: 'Where are you on this curve?',
           low: { verdict: '0% chance', items: ['hustle quotes', 'vision boards', '5am cold plunges', 'buying courses', 'waiting to feel ready'] },
@@ -97,11 +104,13 @@ export function startMock() {
         ].map((x, i) => bankCalls > 1 ? { ...x, topic: x.topic + ' ' + bankCalls } : x) };
       } else if (prompt.includes('tier-list posts')) {
         const topic = (prompt.match(/Topic: (.*)/) || [])[1] || 'habits of successful people';
+        const labelsM = prompt.match(/tiers named, top to bottom: (.*?), (\d+|8 to 16) items/);
         out = { hook: `Ranking ${topic} by how much they change your life`, subtitle: 'Top row first', tiers: [
           { name: 'S', note: 'start here', items: ['🔥 Item A (₹1,299)', '📚 Item B', 'Item C'] },
           { name: 'Solid', note: 'good picks', items: ['Item D', 'Item E', 'Item F'] },
           { name: 'Okay', note: 'if on sale', items: ['Item G', 'Item H', 'Item I'] },
           { name: 'Skip', note: 'not worth it', items: ['Item J', 'Item K', 'Item L'] }], question: 'What would you move?', check: 'Check prices on Amazon' };
+        if (labelsM) out.tiers = labelsM[1].split(' / ').map((name, i) => ({ name, items: ['Rule ' + (2 * i + 1), 'Rule ' + (2 * i + 2)] }));
       } else if (prompt.includes('wants to reply to a post on X')) { const img = body.contents[0].parts.find(x => x.inlineData); out = { reply: img ? 'Screens lie less than captions. The real cost is in the bottom row.' : 'Ranking is easy. Living by the ranking is the hard part.' };
       } else if (prompt.includes('mentioned the account owner')) out = { reply: 'Glad it helped. The bottom row is where most people lose years.' };
       else if (prompt.includes('Write ONE reply to this X post')) out = { reply: 'Most people rank tools. Few rank their own attention.' };

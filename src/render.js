@@ -27,7 +27,7 @@ export function toCardData(draft, cfg) {
     title: draft.hook,
     subtitle: draft.subtitle || '',
     stamp: 'Save this',
-    tiers: (draft.tiers || []).slice(0, 6).map((t, i) => ({ name: t.name, note: t.note || '', color: COLORS[i % COLORS.length], items: (t.items || []).slice(0, 8) })),
+    tiers: (draft.tiers || []).slice(0, 6).map((t, i) => ({ name: t.name, note: t.note || '', color: COLORS[i % COLORS.length], items: (t.items || []).slice(0, 6) })),
     footer: 'Follow for one of these every day',
     handle: cfg.handle || ''
   };
@@ -37,8 +37,8 @@ export async function renderTierList(data, { executablePath = process.env.CHROME
   const { chromium } = await import('playwright');
   const browser = await chromium.launch({ executablePath: executablePath || undefined, args: ['--no-sandbox'] });
   try {
-    const T = { curve: [CURVE, '#card .zone', 1000], matrix: [MATRIX, '#plot[data-ready]', 1000], iceberg: [ICEBERG, '#card[data-ready]', 1100] }[data.kind] || [TEMPLATE, '#card .tier', 900];
-    const page = await browser.newPage({ viewport: { width: 1600, height: T[2] }, deviceScaleFactor: 1 });
+    const T = { curve: [CURVE, '#card .zone', 1000], matrix: [MATRIX, '#plot[data-ready]', 1000], iceberg: [ICEBERG, '#card[data-ready]', 1100] }[data.kind] || [TEMPLATE, '#card .tier', 1100];
+    const page = await browser.newPage({ viewport: { width: data.kind ? 1600 : 1200, height: T[2] }, deviceScaleFactor: 1 });
     await page.addInitScript(`window.DATA = ${JSON.stringify(data)};`);
     await page.goto(T[0]);
     await page.waitForSelector(T[1], { state: 'attached' });

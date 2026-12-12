@@ -72,7 +72,7 @@ check('sends the weekly report', () => assert.ok(sent().some(m => (m.text || '')
 check('first mention check does not alert old mentions', () => assert.ok(!sent().some(m => (m.text || '').includes('old mention'))));
 check('topic bank is filled by the AI and no-go topics are dropped', () => { const b = store.data.bank; assert.ok(b.length >= 5); assert.ok(!b.some(t => /political/i.test(t.topic))); });
 check('drafts come from the bank, from two different topic families', () => { const ds = Object.values(store.data.drafts); assert.equal(ds.length, 2); assert.ok(ds.every(d => d.family && d.topic)); assert.notEqual(ds[0].family, ds[1].family); });
-check('draft preview shows the family and the reply question', () => assert.ok(photos[0].text.includes('Topic family:') && photos[0].text.includes('What would you move?')));
+check('draft preview shows the post text to copy, the format and the family', () => assert.ok(photos[0].text.includes('📝 <b>Post text</b> (tap to copy):') && photos[0].text.includes('<code>') && photos[0].text.includes('What would you move?') && photos[0].text.includes('🎨 Tier list')));
 
 // 3) Approve the 10:30 draft, then reach 10:31: it posts with the image
 const drafts = Object.values(store.data.drafts).sort((a, b) => a.slot.localeCompare(b.slot));
@@ -119,7 +119,7 @@ const d3 = Object.values(store.data.drafts).find(d => d.hook.includes('best earb
 cb(`e:${d3.id}`); await waitFor(() => store.data.awaitEdit === d3.id);
 msg('My own hook for this list');
 await waitFor(() => sent().some(m => m.method === 'sendPhoto' && (m.text || '').startsWith('My own hook')), 20000);
-check('edit text re-renders the image with your line', () => assert.ok(sent().some(m => m.method === 'sendPhoto' && m.text.startsWith('My own hook'))));
+check('edit text re-renders the image with your line', () => assert.ok(sent().some(m => m.method === 'sendPhoto' && m.text.includes('<code>My own hook'))));
 
 // 8) Watch list via Telegram
 msg('/watch @another_acc'); await waitFor(() => store.data.watch.includes('another_acc'));
@@ -316,10 +316,12 @@ await new Promise(r => setTimeout(r, 700)); // let the agent's poll loop finish
   const photos = fSent().filter(x => x.method === 'sendPhoto');
   check('formats: the morning plan fills all 5 slots with a mix of formats', () => { assert.equal(drafts.length, 5); assert.deepEqual(drafts.map(d => d.format).sort(), ['curve', 'iceberg', 'matrix', 'tier', 'tier']); });
   check('formats: every format is drawn as an image', () => { assert.equal(photos.length, 5); assert.ok(photos.every(p => p.hasPng)); });
-  check('formats: the caption says which format it is', () => { for (const n of ['Format: Bell curve', 'Format: 2x2 graph', 'Format: Iceberg', 'Format: Tier list']) assert.ok(photos.some(p => p.text.includes(n)), n); });
+  check('formats: the caption says which format it is', () => { for (const n of ['🎨 Bell curve', '🎨 2x2 graph', '🎨 Iceberg', '🎨 Tier list']) assert.ok(photos.some(p => p.text.includes(n)), n); });
   check('formats: a failing idea is skipped and the day still fills up (with a heads-up)', () => { assert.equal(drafts[0].topic, 'Books that can change your life, ranked S tier to worst'); assert.ok(fSent().some(x => (x.text || '').startsWith('Heads up: I skipped 1 idea'))); });
   check('formats: "ranked S tier" in your idea keeps it a tier list', () => assert.equal(drafts[0].format, 'tier'));
   const curveD = drafts.find(d => d.format === 'curve');
+  check('formats: the AI caption becomes the post text, and "Nothing to check" is not shown', () => { const p = photos.find(x => x.text.includes('🎨 Bell curve')); assert.ok(p.text.includes('<code>everything people do about') && p.text.includes('The middle is where most people should live.')); assert.ok(!p.text.includes('Check before posting')); assert.equal(F.postText(curveD).split('\n').length, 3); });
+  check('formats: draft captions are sent as HTML so the post text is tap-to-copy', () => assert.ok(mock.log.some(l => l.path.endsWith('/sendPhoto') && l.multipart)));
   check('formats: a bell curve stores its three zones', () => { assert.equal(curveD.zones.length, 3); assert.equal(curveD.zones[0].verdict, '0% chance'); assert.ok(curveD.zones[2].items.includes('asymmetric bets')); });
   const mcb = (data) => F.onButton({ id: 'cb' + Math.random(), from: { id: +OWNER }, message: { message_id: 1 }, data });
   await mcb(`n:${curveD.id}`); await fIdle();

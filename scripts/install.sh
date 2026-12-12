@@ -11,6 +11,8 @@ SUDO=""; [ "$(id -u)" -ne 0 ] && SUDO="sudo"
 echo "1/5 Installing system packages and Node.js 22..."
 $SUDO apt-get update -y
 $SUDO apt-get install -y git curl ca-certificates
+# fonts for the post images: Inter for text, Noto Color Emoji for the icons on tier-list tiles
+$SUDO apt-get install -y fonts-inter fonts-noto-color-emoji || echo "Could not install the image fonts; images will use a fallback font."
 if ! command -v node >/dev/null || [ "$(node -v | cut -c2- | cut -d. -f1)" -lt 20 ]; then
   if [ -n "$SUDO" ]; then curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -; else curl -fsSL https://deb.nodesource.com/setup_22.x | bash -; fi
   $SUDO apt-get install -y nodejs

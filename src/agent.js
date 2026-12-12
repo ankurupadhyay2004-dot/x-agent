@@ -58,7 +58,7 @@ export class Agent {
       this.tickLoop()
     ];
     const hint = this.manual ? 'Manual mode: I send you finished posts at their times and you post them on X. Send /help for commands.' : this.x.connected() ? 'Send /help for commands.' : 'First, connect your X account: send /connect.';
-    await this.tg.text(null, `X agent is running.\n${this.statusText()}\n${hint}`).catch(e => warn(e.message));
+    await this.tg.text(null, `X agent is running.\n${this.statusText()}\n${hint}`, undefined, { silent: true }).catch(e => warn(e.message));
   }
   stop() { this.running = false; }
   async tickLoop() { while (this.running) { await this.tick().catch(e => warn('tick error', e.message)); await sleep(30000); } }
@@ -168,7 +168,7 @@ export class Agent {
     const d = {
       id: shortId(), date, slot: trend ? null : slot, status: 'pending', category: category || '', topic: topic || '', family: family || category || 'Wildcard', criterion: criterion || '', research: !!research, trend: !!trend,
       hook: String(res.hook).trim().slice(0, 200), question: String(res.question || '').trim().slice(0, 100), subtitle: String(res.subtitle || '').slice(0, 100),
-      format: fmt, ...body,
+      format: fmt, ...body, caption: String(res.caption || '').trim().slice(0, 280),
       check: (res._noSearch ? 'No live web check (free Gemini key): confirm the items and prices. ' : '') + String(res.check || ''), sources: (res._sources || []).slice(0, 5), createdAt: Date.now()
     };
     if (replaces && this.S.drafts[replaces]) this.S.drafts[replaces].status = 'skipped';
@@ -185,7 +185,8 @@ export class Agent {
     fs.writeFileSync(d.image, png);
     return png;
   }
-  postText(d) { return d.question ? `${d.hook}\n\n${d.question}` : d.hook; }
+  // the text you post above the image: the AI's caption, or the hook plus the question for older drafts
+  postText(d) { return d.caption || (d.question ? `${d.hook}\n\n${d.question}` : d.hook); }
   draftButtons(d) {
     if (d.trend) return [
       [{ text: '✍️ Open X with the text', url: `https://x.com/intent/tweet?text=${encodeURIComponent(this.postText(d))}` }],
@@ -203,15 +204,16 @@ export class Agent {
     ];
   }
   async sendDraft(d) {
-    const lines = [this.postText(d), ''];
+    const e = escHtml;
+    const lines = [`📝 <b>Post text</b> (tap to copy):\n<code>${e(this.postText(d))}</code>`, ''];
     if (d.trend) lines.push('Trend post: X does not allow automated posts about trending topics, so post this one yourself. Save the image, tap "Open X with the text", attach the image and post.');
-    else if (this.manual) lines.push(d.slot ? `I'll send it ready to post at ${this.slotLabel(d)}.` : 'Tap "Send it ready to post now" when you want it.');
-    else lines.push(`Goes out: ${this.slotLabel(d)}`);
-    lines.push(`Format: ${FORMAT_NAMES[d.format || 'tier']}`);
-    if (d.family) lines.push(`Topic family: ${d.family}${d.criterion ? ` · ranked by ${d.criterion}` : ''}`);
-    if (d.check) lines.push(`Check: ${d.check}`);
-    if (d.sources?.length) lines.push(`Sources: ${d.sources.slice(0, 3).join(' , ')}`);
-    const msg = await this.tg.photo(null, fs.readFileSync(d.image), lines.join('\n'), this.draftButtons(d));
+    else if (this.manual) lines.push(d.slot ? `🗓 I'll send it ready to post at ${this.slotLabel(d)}.` : '🗓 Tap "Send it ready to post now" when you want it.');
+    else lines.push(`🗓 Goes out: ${this.slotLabel(d)}`);
+    lines.push(`🎨 ${FORMAT_NAMES[d.format || 'tier']}${d.family ? ` · ${e(d.family)}` : ''}`);
+    const check = (d.check || '').trim();
+    if (check && !/^nothing to check\.?$/i.test(check)) lines.push(`✅ <b>Check before posting:</b> ${e(check)}`);
+    if (d.sources?.length) lines.push(`Sources: ${d.sources.slice(0, 3).map(e).join(' , ')}`);
+    const msg = await this.tg.photo(null, fs.readFileSync(d.image), lines.join('\n'), this.draftButtons(d), { html: true });
     d.msgId = msg.message_id; this.save();
   }
   async postDraft(id) {
@@ -365,7 +367,7 @@ export class Agent {
     if (!d || d.status === 'skipped' || d.status === 'posted_by_hand') return;
     const text = this.postText(d);
     d.status = 'ready'; d.readySent = this.now().toISOString(); this.save();
-    const msg = await this.tg.photo(null, fs.readFileSync(d.image), `⏰ Time to post\n\n${text}\n\n1. Tap the photo, then Share > X (or save it).\n2. Tap the text below to copy it, paste, post.\n3. Tap "I posted it".`, this.readyButtons(d));
+    const msg = await this.tg.photo(null, fs.readFileSync(d.image), `⏰ Time to post\n\n${text}\n\n1. Tap the photo, then Share > X (or save it).\n2. Tap the post text below to copy it, paste it on X, post.\n3. Tap "I posted it".`, this.readyButtons(d));
     d.readyMsgId = msg.message_id; this.save();
     await this.tg.html(null, `<code>${escHtml(text)}</code>`);
   }
@@ -440,7 +442,7 @@ export class Agent {
   statusText() {
     if (this.manual) {
       const queued = Object.values(this.S.drafts).filter(d => ['pending', 'approved', 'ready'].includes(d.status)).length;
-      return `Manual mode (no X API costs). ${queued} posts waiting for you.${this.S.paused ? ' PAUSED.' : ''}`;
+      return `Manual mode (no X API costs). ${queued} post${queued === 1 ? '' : 's'} waiting for you.${this.S.paused ? ' PAUSED.' : ''}`;
     }
     const s = this.spendToday();
     const queued = Object.values(this.S.drafts).filter(d => d.status === 'approved' || d.status === 'pending').length;
@@ -458,7 +460,8 @@ export class Agent {
     if (this.S.awaitEdit && !text.startsWith('/')) {
       const d = this.S.drafts[this.S.awaitEdit]; this.S.awaitEdit = null; this.save();
       if (!d) return;
-      d.hook = text.slice(0, 200); await this.renderDraft(d); this.save();
+      // your edit becomes the post text; its first line also becomes the title on the image
+      d.caption = text.slice(0, 280); d.hook = text.split('\n')[0].slice(0, 200); await this.renderDraft(d); this.save();
       return this.sendDraft(d);
     }
     // The X sign-in page sends you back with a code: paste it here (or the whole page address).

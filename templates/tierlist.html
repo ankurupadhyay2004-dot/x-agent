@@ -3,24 +3,26 @@
 <head>
 <meta charset="utf-8">
 <style>
-  /* Tier-list card for X posts. Filled from window.DATA = { title, subtitle, tiers:[{name, note, color, items:[]}], footer } */
+  /* Tier-list card in the classic tier-maker look (the format people recognise on sight), sized for phones.
+     window.DATA = { title, subtitle, tiers:[{name, note, items:["🛌 Sleep on a schedule", ...]}], handle } */
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body { width: 1600px; }
-  body { background: #F4F1EA00; font-family: "Inter", "Helvetica Neue", Arial, sans-serif; }
-  .card { width: 1600px; padding: 56px 60px 44px; background: #FBFAF7; color: #1C1B19; }
-  .head { display: flex; align-items: flex-end; justify-content: space-between; gap: 40px; margin-bottom: 34px; }
-  h1 { font-size: 58px; line-height: 1.04; letter-spacing: -0.02em; font-weight: 800; max-width: 1200px; }
-  .sub { font-size: 24px; color: #6B675F; margin-top: 12px; font-weight: 500; }
-  .stamp { font-size: 20px; font-weight: 700; color: #6B675F; white-space: nowrap; border: 2px solid #D9D4C8; border-radius: 999px; padding: 10px 18px; }
-  .tier { display: grid; grid-template-columns: 250px 1fr; border-top: 2px solid #E7E2D7; }
-  .tier:last-of-type { border-bottom: 2px solid #E7E2D7; }
-  .label { padding: 22px 22px 22px 0; display: flex; flex-direction: column; justify-content: center; }
-  .label b { font-size: 30px; font-weight: 800; line-height: 1.05; display: flex; align-items: center; gap: 12px; }
-  .label b i { width: 18px; height: 18px; border-radius: 5px; display: inline-block; flex: none; }
-  .label span { font-size: 18px; color: #77736A; margin-top: 8px; line-height: 1.25; padding-left: 30px; }
-  .items { display: flex; flex-wrap: wrap; gap: 12px; padding: 20px 0; align-content: center; }
-  .chip { font-size: 23px; font-weight: 600; padding: 12px 18px; border-radius: 12px; line-height: 1.15; }
-  .foot { display: flex; justify-content: space-between; margin-top: 26px; font-size: 20px; color: #77736A; font-weight: 600; }
+  html, body { width: 1200px; }
+  body { font-family: "Inter", "Noto Color Emoji", "Helvetica Neue", Arial, sans-serif; }
+  .card { width: 1200px; padding: 44px 40px 30px; background: #141413; color: #F4F2EC; }
+  h1 { font-size: 54px; line-height: 1.04; letter-spacing: -0.025em; font-weight: 900; }
+  .sub { font-size: 24px; color: #A9A59B; margin-top: 12px; font-weight: 500; }
+  .board { margin-top: 30px; border-radius: 14px; overflow: hidden; background: #000; display: flex; flex-direction: column; gap: 4px; }
+  .tier { display: grid; grid-template-columns: 150px 1fr; min-height: 168px; }
+  .label { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 10px 8px; color: #141413; }
+  .label b { font-size: 76px; font-weight: 900; line-height: 1; letter-spacing: -0.03em; }
+  .label b.word { font-size: 28px; line-height: 1.05; letter-spacing: -0.01em; }
+  .items { background: #1E1E1C; display: flex; flex-wrap: wrap; gap: 10px; padding: 12px; align-content: center; }
+  .tile { width: 218px; min-height: 144px; border-radius: 10px; background: #2B2B28; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 12px 12px 14px; text-align: center; }
+  .tile i { font-style: normal; font-size: 50px; line-height: 1; }
+  .tile span { font-size: 23px; font-weight: 700; line-height: 1.12; color: #F4F2EC; }
+  .tile.plain span { font-size: 25px; }
+  .foot { display: flex; justify-content: space-between; align-items: center; margin-top: 22px; font-size: 22px; color: #A9A59B; font-weight: 700; }
+  .foot .save { color: #F4F2EC; }
 </style>
 </head>
 <body>
@@ -28,15 +30,24 @@
 <script>
   const D = window.DATA;
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const tint = (hex, a) => { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; };
+  // classic tier colours, top to bottom
+  const COLORS = ['#FF7F7F', '#FFBF7F', '#FFDF7F', '#FFFF7F', '#BFFF7F', '#7FDBFF'];
+  // "S Tier" -> "S"; anything that isn't a single letter keeps its words
+  const label = name => { const m = String(name || '').trim().match(/^([SABCDEF])(\s*[-–]?\s*tier)?$/i); return m ? { text: m[1].toUpperCase(), word: false } : { text: String(name || ''), word: true }; };
+  // split a leading emoji off the item text, if there is one
+  const seg = new Intl.Segmenter('en', { granularity: 'grapheme' });
+  const split = item => {
+    const s = String(item || '').trim(); const first = [...seg.segment(s)][0]?.segment || '';
+    return /\p{Extended_Pictographic}/u.test(first) ? { emoji: first, text: s.slice(first.length).trim() } : { emoji: '', text: s };
+  };
   document.getElementById('card').innerHTML = `
-    <div class="head"><div><h1>${esc(D.title)}</h1>${D.subtitle ? `<div class="sub">${esc(D.subtitle)}</div>` : ''}</div>${D.stamp ? `<div class="stamp">${esc(D.stamp)}</div>` : ''}</div>
-    ${D.tiers.map(t => `
+    <h1>${esc(D.title)}</h1>${D.subtitle ? `<div class="sub">${esc(D.subtitle)}</div>` : ''}
+    <div class="board">${D.tiers.map((t, i) => { const l = label(t.name); return `
       <div class="tier">
-        <div class="label"><b><i style="background:${t.color}"></i>${esc(t.name)}</b>${t.note ? `<span>${esc(t.note)}</span>` : ''}</div>
-        <div class="items">${t.items.map(x => `<div class="chip" style="background:${tint(t.color, .16)};color:#1C1B19;box-shadow:inset 0 0 0 2px ${tint(t.color, .35)}">${esc(x)}</div>`).join('')}</div>
-      </div>`).join('')}
-    <div class="foot"><span>${esc(D.footer || '')}</span><span>${esc(D.handle || '')}</span></div>`;
+        <div class="label" style="background:${COLORS[i % COLORS.length]}"><b class="${l.word ? 'word' : ''}">${esc(l.text)}</b></div>
+        <div class="items">${t.items.map(x => { const it = split(x); return `<div class="tile ${it.emoji ? '' : 'plain'}">${it.emoji ? `<i>${it.emoji}</i>` : ''}<span>${esc(it.text)}</span></div>`; }).join('')}</div>
+      </div>`; }).join('')}</div>
+    <div class="foot"><span class="save">🔖 Save this for later</span><span>${esc(D.handle || '')}</span></div>`;
 </script>
 </body>
 </html>

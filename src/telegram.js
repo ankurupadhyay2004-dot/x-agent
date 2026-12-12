@@ -34,11 +34,12 @@ export class Telegram {
     if (!res.ok) throw new Error(`Telegram file download failed (${res.status})`);
     return Buffer.from(await res.arrayBuffer());
   }
-  photo(chatId, png, caption, buttons) {
+  photo(chatId, png, caption, buttons, { html = false } = {}) {
     const form = new FormData();
     form.append('chat_id', chatId || this.owner);
     form.append('photo', new Blob([png], { type: 'image/png' }), 'post.png');
     if (caption) form.append('caption', caption.slice(0, 1000));
+    if (html) form.append('parse_mode', 'HTML');
     if (buttons) form.append('reply_markup', JSON.stringify({ inline_keyboard: buttons }));
     return this.call('sendPhoto', {}, form);
   }

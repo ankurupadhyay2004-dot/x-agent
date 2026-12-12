@@ -62,7 +62,8 @@ Today is ${dateText}.
 ${topic ? `Topic: ${topic}${criterion ? `\nRank by: ${criterion}` : ''}` : `Category: ${category}\nPick ONE fresh, specific comparison in this category that a lot of people would want to save and argue about.`}
 ${avoid.length ? `Do not repeat these earlier posts:\n- ${avoid.slice(-25).join('\n- ')}` : ''}
 
-Format to copy: a one-line hook like "Ranking ___ by ___" with a number in it when natural, and an image with 4 or 5 tiers from best to worst, 10 to 15 items in total.
+Format to copy: a one-line hook like "Ranking ___ by ___" with a number in it when natural, and an image with 4 or 5 tiers from best to worst (S, A, B, C, D), 10 to 15 items in total.
+Every item must fit the hook exactly: if the hook says "daily habits", every item is something done daily. Make items specific and concrete, not vague.
 Put one placement most people will disagree with, but only if you can defend it. Keep one obvious pick everyone agrees with.
 ${research ? `This topic needs real, current facts. Use Google Search. Only include things that really exist now; for products, ones sold in India now, with a typical price in rupees, written as "Brand Product (₹price)". If you are not sure something exists or its price, leave it out.` : `Use well-known, accurate ideas. No made-up studies, no health or medical claims, no named real people unless the fact is widely known.`}
 ${noGo.length ? `Never touch: ${noGo.join('; ')}. If the topic needs any of these, return {"hook": "SKIP"}.` : ''}
@@ -72,8 +73,9 @@ Return ONLY JSON:
   "hook": "the first line of the post, at most 90 characters, no hashtags, no emojis",
   "question": "a second line that invites replies or sharing, at most 80 characters, e.g. What would you move? or Send this to someone who ranks X too high",
   "subtitle": "one short line under the title on the image, at most 70 characters",
-  "tiers": [ { "name": "tier name, 1 to 3 words", "note": "what this tier means, at most 40 characters", "items": ["2 to 5 items, each at most 34 characters"] } ],
-  "check": "one line telling the account owner what to double-check before posting"
+  "tiers": [ { "name": "S, A, B, C or D", "note": "what this tier means, at most 40 characters", "items": ["2 to 4 items. Each starts with ONE fitting emoji and a space, then at most 30 characters, e.g. \"🛌 Same bedtime every night\""] } ],
+  "caption": "the text that goes above the image on X: 2 or 3 short lines, at most 240 characters. Line 1 hooks curiosity (it can match the image title). Line 2 is one sharp, defensible opinion about a placement. Line 3 is a question that invites replies. No hashtags, no links, no emojis",
+  "check": "the one specific name, number or fact in this post most worth double-checking before posting, in at most 90 characters, or Nothing to check"
 }`;
 }
 
@@ -102,7 +104,8 @@ Return ONLY JSON:
   "low": { "verdict": "2 or 3 words for the left tail, e.g. 0% chance", "items": ["..."] },
   "mid": { "verdict": "e.g. average", "items": ["..."] },
   "high": { "verdict": "e.g. 0.01%", "items": ["..."] },
-  "check": "one line telling the account owner what to double-check before posting"
+  "caption": "the text that goes above the image on X: 2 or 3 short lines, at most 240 characters. Line 1 hooks curiosity (it can match the image title). Line 2 is one sharp, defensible opinion about a placement. Line 3 is a question that invites replies. No hashtags, no links, no emojis",
+  "check": "the one specific name, number or fact in this post most worth double-checking before posting, in at most 90 characters, or Nothing to check"
 }`;
 }
 
@@ -128,7 +131,8 @@ Return ONLY JSON:
   "y": { "low": "bottom end of the y-axis", "high": "top end of the y-axis" },
   "quadrants": { "tl": "top-left name", "tr": "top-right name", "bl": "bottom-left name", "br": "bottom-right name" },
   "items": [ { "name": "...", "x": 0 to 100, "y": 0 to 100 } ],
-  "check": "one line telling the account owner what to double-check before posting"
+  "caption": "the text that goes above the image on X: 2 or 3 short lines, at most 240 characters. Line 1 hooks curiosity (it can match the image title). Line 2 is one sharp, defensible opinion about a placement. Line 3 is a question that invites replies. No hashtags, no links, no emojis",
+  "check": "the one specific name, number or fact in this post most worth double-checking before posting, in at most 90 characters, or Nothing to check"
 }`;
 }
 
@@ -151,7 +155,8 @@ Return ONLY JSON:
   "hook": "the first line of the post, at most 90 characters, no hashtags, no emojis, e.g. The chai iceberg. How deep do you go?",
   "question": "a second line that invites replies, at most 80 characters, e.g. What did I miss at the bottom?",
   "levels": [ { "name": "...", "items": ["..."] } ],
-  "check": "one line telling the account owner what to double-check before posting"
+  "caption": "the text that goes above the image on X: 2 or 3 short lines, at most 240 characters. Line 1 hooks curiosity (it can match the image title). Line 2 is one sharp, defensible opinion about a placement. Line 3 is a question that invites replies. No hashtags, no links, no emojis",
+  "check": "the one specific name, number or fact in this post most worth double-checking before posting, in at most 90 characters, or Nothing to check"
 }`;
 }
 

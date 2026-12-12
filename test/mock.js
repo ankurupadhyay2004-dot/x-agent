@@ -68,7 +68,7 @@ export function startMock() {
         out = topicLine.includes('BROKEN') ? { hook: 'everything, ranked by IQ:' } : { hook: `everything people do about ${topicLine || 'life'}, ranked by IQ:`, question: 'Where are you on this curve?',
           low: { verdict: '0% chance', items: ['hustle quotes', 'vision boards', '5am cold plunges', 'buying courses', 'waiting to feel ready'] },
           mid: { verdict: 'average', items: ['Atomic Habits', 'compound interest', 'deep work', 'the 80/20 rule', 'sleeping 8 hours'] },
-          high: { verdict: '0.01%', items: ['asymmetric bets', 'taste as a moat', 'saying no', 'leverage', 'patience'] }, check: 'Check the book names' };
+          high: { verdict: '0.01%', items: ['asymmetric bets', 'taste as a moat', 'saying no', 'leverage', 'patience'] }, caption: `everything people do about ${topicLine || 'life'}, ranked by IQ:\nThe middle is where most people should live.\nWhere are you on this curve?`, check: 'Nothing to check' };
       } else if (prompt.startsWith('MATRIX POST')) {
         out = { hook: `Every ${topicLine || 'side hustle'}, mapped by effort and payoff:`, question: 'Which one is in the wrong box?', x: { low: 'Low effort', high: 'High effort' }, y: { low: 'Low payoff', high: 'High payoff' },
           quadrants: { tl: 'Free lunch', tr: 'Worth it', bl: 'Time pass', br: 'Trap' },
@@ -98,7 +98,7 @@ export function startMock() {
       } else if (prompt.includes('tier-list posts')) {
         const topic = (prompt.match(/Topic: (.*)/) || [])[1] || 'habits of successful people';
         out = { hook: `Ranking ${topic} by how much they change your life`, subtitle: 'Top row first', tiers: [
-          { name: 'Game changers', note: 'start here', items: ['Item A (₹1,299)', 'Item B', 'Item C'] },
+          { name: 'S', note: 'start here', items: ['🔥 Item A (₹1,299)', '📚 Item B', 'Item C'] },
           { name: 'Solid', note: 'good picks', items: ['Item D', 'Item E', 'Item F'] },
           { name: 'Okay', note: 'if on sale', items: ['Item G', 'Item H', 'Item I'] },
           { name: 'Skip', note: 'not worth it', items: ['Item J', 'Item K', 'Item L'] }], question: 'What would you move?', check: 'Check prices on Amazon' };

@@ -108,6 +108,8 @@ Check it like a smart, skeptical reader:
 - Is the hook specific and true to the content (right count, no exaggeration)?
 - Is the caption sharp, and does its opinion match the image?
 - Scroll-stop test: would a stranger scrolling X stop for this, save it or reply? Score it 1 to 10. Generic lists of the most obvious items, vague criteria, descriptive hooks ("Ranking X by Y") and items with no verdict score 6 or lower.
+- The image title must be at most 8 words and 50 characters. If it is longer, shorten it (the longer thought belongs in the caption).
+- For a 2x2 graph: at most 12 items, scores from -10 to 10 that use the whole range, every quadrant used, no item at 0.
 - Length limits are hard: caption at most 240 characters in total; each tier-list item name at most 26 characters and each verdict at most 30 characters (short and punchy, never a full sentence).
 - For a tier list, does every item carry a short, punchy verdict after " | " that teaches something (e.g. "📘 Atomic Habits | Read ch. 1-4, skip the rest")?
 If it is good and scores 7 or more, return {"ok": true, "score": the score}. Otherwise rewrite it until it would score 8 or more (sharper hook, bolder defensible placements, a lesser-known gem, punchier verdicts), and return the corrected post as the same JSON shape with every field plus "score", and nothing else.`;
@@ -129,6 +131,7 @@ ${noGo.length ? `Never touch: ${noGo.join('; ')}. If the topic needs any of thes
 Return ONLY JSON:
 {
   "hook": "the first line of the post, at most 90 characters, no hashtags, no emojis",
+  "title": "the headline printed on the image: at most 8 words and 50 characters, punchy and specific, no colon at the end, e.g. Habits that quietly ruin your 20s",
   "question": "a second line that invites replies or sharing, at most 80 characters, e.g. What would you move? or Send this to someone who ranks X too high",
   "subtitle": "one short line under the title on the image, at most 70 characters",
   "tiers": [ { "name": "${labels ? 'the tier name from the plan' : 'S, A, B, C or D'}", "note": "what this tier means, at most 40 characters", "items": ["1 to 6 items. Each is ONE fitting emoji, a space, the name (at most 26 characters), then \" | \" and a punchy verdict of at most 30 characters that teaches something, e.g. \"📘 Atomic Habits | Read ch. 1-4, skip the rest\""] } ],
@@ -159,6 +162,7 @@ ${noGo.length ? `Never touch: ${noGo.join('; ')}. If the topic needs any of thes
 Return ONLY JSON:
 {
   "hook": "the first line of the post",
+  "title": "the headline printed on the image: at most 8 words and 50 characters, punchy and specific, no colon at the end, e.g. Habits that quietly ruin your 20s",
   "question": "a second line that invites replies, at most 80 characters, e.g. Where are you on this curve?",
   "low": { "verdict": "2 or 3 words for the left tail, e.g. 0% chance", "items": ["..."] },
   "mid": { "verdict": "e.g. average", "items": ["..."] },
@@ -177,20 +181,21 @@ ${topic ? `Topic: ${topic}` : `Category: ${category}\nPick ONE fresh, specific t
 ${planLine(plan)}
 ${avoid.length ? `Do not repeat these earlier posts:\n- ${avoid.slice(-25).join('\n- ')}` : ''}
 
-The format is one image: a 2x2 graph. Pick two axes that create real tension (for example cost vs payoff, effort vs reward, hype vs actually useful), name the four quadrants with short punchy labels, and plot 12 to 16 well-known things from the topic on it.
-Spread the items across all four quadrants. Put one item where people will argue, but only if you can defend it. Keep one obvious placement everyone agrees with.
-Item names at most 26 characters. Axis ends at most 18 characters. Quadrant names at most 22 characters.
+The format is one image: a 2x2 graph. Pick two axes that create real tension (for example cost vs payoff, effort vs reward, hype vs actually useful), name the four quadrants with short punchy labels, and plot 8 to 12 well-known things from the topic on it (never more than 12: it must stay readable on a phone).
+Score every item on both axes from -10 to 10 (0 is the middle line). Use the whole range: at least two items at 8 or more and two at -8 or less on each axis, no item at exactly 0, at least two items in every quadrant. The 2 or 3 most surprising placements go near the corners, and you must be able to defend each in one line. Keep one obvious placement everyone agrees with.
+Each item name starts with ONE fitting emoji and a space, then at most 22 characters. Axis ends at most 16 characters. Quadrant names at most 18 characters, punchy (e.g. "Secret weapons", "Hype traps").
 ${research ? 'Use Google Search so every named product or place really exists; for products, ones sold in India now.' : 'Use well-known, accurate things. No made-up studies, no health or medical claims, never plot real people or groups of people.'}
 ${noGo.length ? `Never touch: ${noGo.join('; ')}. If the topic needs any of these, return {"hook": "SKIP"}.` : ''}
 
 Return ONLY JSON:
 {
   "hook": "the first line of the post, at most 90 characters, no hashtags, no emojis, e.g. Every side hustle, mapped by effort and payoff:",
+  "title": "the headline printed on the image: at most 8 words and 50 characters, punchy and specific, no colon at the end, e.g. Habits that quietly ruin your 20s",
   "question": "a second line that invites replies, at most 80 characters, e.g. Which one did I put in the wrong box?",
   "x": { "low": "left end of the x-axis", "high": "right end of the x-axis" },
   "y": { "low": "bottom end of the y-axis", "high": "top end of the y-axis" },
   "quadrants": { "tl": "top-left name", "tr": "top-right name", "bl": "bottom-left name", "br": "bottom-right name" },
-  "items": [ { "name": "...", "x": 0 to 100, "y": 0 to 100 } ],
+  "items": [ { "name": "🎮 Friday game night", "x": -10 to 10, "y": -10 to 10 } ],
   "caption": "the text that goes above the image on X: 2 or 3 short lines, at most 240 characters. Line 1 hooks curiosity (it can match the image title). Line 2 is one sharp, defensible opinion about a placement. Line 3 is a question that invites replies. No hashtags, no links, no emojis",
   "check": "the one specific name, number or fact in this post most worth double-checking before posting, in at most 90 characters, or Nothing to check"
 }`;
@@ -214,6 +219,7 @@ ${noGo.length ? `Never touch: ${noGo.join('; ')}. If the topic needs any of thes
 Return ONLY JSON:
 {
   "hook": "the first line of the post, at most 90 characters, no hashtags, no emojis, e.g. The chai iceberg. How deep do you go?",
+  "title": "the headline printed on the image: at most 8 words and 50 characters, punchy and specific, no colon at the end, e.g. Habits that quietly ruin your 20s",
   "question": "a second line that invites replies, at most 80 characters, e.g. What did I miss at the bottom?",
   "levels": [ { "name": "...", "items": ["..."] } ],
   "caption": "the text that goes above the image on X: 2 or 3 short lines, at most 240 characters. Line 1 hooks curiosity (it can match the image title). Line 2 is one sharp, defensible opinion about a placement. Line 3 is a question that invites replies. No hashtags, no links, no emojis",

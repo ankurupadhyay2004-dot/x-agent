@@ -5,7 +5,7 @@ import { tierListPrompt, replyPrompt, mentionReplyPrompt, trendsPrompt, weeklyPr
 import { replyIntent, postUrl } from './x.js';
 import { toCardData } from './render.js';
 import { Topics, isBlocked, formatScores } from './topics.js';
-import { fitCaption, FORMAT_NAMES, FORMAT_WORDS, PROMPTS, shapeFormat, hintedFormat, pickFormats } from './formats.js';
+import { fitCaption, imageTitle, FORMAT_NAMES, FORMAT_WORDS, PROMPTS, shapeFormat, hintedFormat, pickFormats } from './formats.js';
 import { Scout } from './scout.js';
 
 const IMG_DIR = path.join(ROOT, 'data', 'images');
@@ -194,18 +194,32 @@ export class Agent {
     }
     const d = {
       id: shortId(), date, slot: trend ? null : slot, status: 'pending', category: category || '', topic: topic || '', family: family || category || 'Wildcard', criterion: criterion || '', research: !!research, trend: !!trend,
-      hook: String(res.hook).trim().slice(0, 200), question: String(res.question || '').trim().slice(0, 100), subtitle: String(res.subtitle || '').slice(0, 100),
+      hook: String(res.hook).trim().slice(0, 200), title: imageTitle(res.title, res.hook), question: String(res.question || '').trim().slice(0, 100), subtitle: String(res.subtitle || '').slice(0, 100),
       format: fmt, ...body, caption: fitCaption(res.caption),
       check: (res._noSearch ? 'No live web check (free Gemini key): confirm the items and prices. ' : '') + String(res.check || ''), sources: (res._sources || []).slice(0, 5), createdAt: Date.now(),
       plan, reviewed, score, locked: !!locked
     };
     if (replaces && this.S.drafts[replaces]) this.S.drafts[replaces].status = 'skipped';
+    // remaking the same topic: the older, not-yet-posted draft is skipped so the same post never goes out twice
+    const dupes = replaces ? [] : this.sameTopicDrafts(d);
+    for (const o of dupes) { o.status = 'skipped'; if (o.msgId) this.tg.setButtons(null, o.msgId, [[{ text: '🗑 Skipped: you made a newer one', callback_data: 'noop' }]]).catch(() => {}); }
     this.S.drafts[d.id] = d;
     this.S.hooks.push(d.hook); if (this.S.hooks.length > 200) this.S.hooks = this.S.hooks.slice(-200);
     await this.renderDraft(d);
     this.save();
     await this.sendDraft(d);
+    if (dupes.length) await this.tg.text(null, `Skipped ${dupes.length} older draft${dupes.length > 1 ? 's' : ''} on the same topic, so it doesn't go out twice: ${dupes.map(o => `"${o.title || o.hook}"`).join(', ')}`);
     return d;
+  }
+  sameTopicDrafts(d) {
+    const STOP = new Set(['ranking', 'ranked', 'rank', 'tier', 'tiers', 'list', 'best', 'worst', 'from', 'with', 'that', 'this', 'your', 'their', 'what', 'which', 'most', 'into', 'about', 'every', 'popular', 'based', 'plus', 'graph', 'curve', 'iceberg', 'mapped']);
+    const words = t => new Set(String(t || '').toLowerCase().replace(/'s\b/g, '').split(/[^a-z0-9]+/).filter(w => w.length > 3 && !STOP.has(w)));
+    const a = words(d.topic || d.hook);
+    return Object.values(this.S.drafts).filter(o => {
+      if (o.id === d.id || !['pending', 'approved', 'ready'].includes(o.status)) return false;
+      const b = words(o.topic || o.hook); const shared = [...a].filter(w => b.has(w)).length;
+      return shared >= 2 && shared / Math.min(a.size, b.size) >= 0.6;
+    });
   }
   async renderDraft(d) {
     const png = await this.render(toCardData(d, this.cfg));
@@ -487,14 +501,15 @@ export class Agent {
     }
     const text = (u.message?.text || '').trim();
     if (!text) return;
-    if (this.S.awaitEdit && !text.startsWith('/')) {
-      const d = this.S.drafts[this.S.awaitEdit]; this.S.awaitEdit = null; this.save();
-      if (!d) return;
-      // one line replaces the first line of the post (and the title on the image); several lines replace the whole post text
-      if (text.includes('\n')) { d.caption = text.slice(0, 280); d.hook = text.split('\n')[0].slice(0, 200); }
-      else { const rest = this.postText(d).split('\n').slice(1).join('\n'); d.hook = text.slice(0, 200); d.caption = (rest ? `${text}\n${rest}` : text).slice(0, 280); }
-      await this.renderDraft(d); this.save();
-      return this.sendDraft(d);
+    // "Edit text" waits 10 minutes for the new text, then shows it and asks before changing the post
+    const ae = this.S.awaitEdit && (typeof this.S.awaitEdit === 'string' ? { id: this.S.awaitEdit, at: 0 } : this.S.awaitEdit);
+    if (ae && (!ae.at || Date.now() - ae.at > 10 * 60000)) { this.S.awaitEdit = null; this.save(); }
+    else if (ae && !text.startsWith('/')) {
+      const d = this.S.drafts[ae.id]; this.S.awaitEdit = null;
+      if (!d) { this.save(); return; }
+      this.S.pendingEdit = { id: d.id, text: text.slice(0, 280) }; this.save();
+      return this.tg.html(null, `Replace the text of "<b>${escHtml(d.title || d.hook)}</b>" with this?\n\n<code>${escHtml(text.slice(0, 280))}</code>\n\n${text.includes('\n') ? 'This becomes the whole post text.' : 'This becomes the first line and the title on the image.'}`,
+        [[{ text: '✅ Yes, replace', callback_data: `ey:${d.id}` }, { text: '↩️ No, keep the old text', callback_data: `en:${d.id}` }]]);
     }
     // The X sign-in page sends you back with a code: paste it here (or the whole page address).
     if (!this.manual && (/[?&]code=/.test(text) || /^\/code\b/i.test(text))) return this.finishConnect(text);
@@ -585,7 +600,20 @@ export class Agent {
         return this.tg.html(null, `Another reply (tap to copy):\n<code>${escHtml(h.reply)}</code>`, [[{ text: '🔁 Another reply', callback_data: `hr:${id}` }]]);
       }
       case 's': if (!d) break; d.status = 'skipped'; this.save(); await this.tg.setButtons(null, d.msgId, [[{ text: '🗑 Skipped', callback_data: 'noop' }]]); return this.tg.answer(q.id, 'Skipped');
-      case 'e': if (!d) break; this.S.awaitEdit = d.id; this.save(); await this.tg.answer(q.id); return this.tg.text(null, 'Send a new first line (it is also the title on the image), or send the whole post text to replace it.');
+      case 'e': if (!d) break; this.S.awaitEdit = { id: d.id, at: Date.now() }; this.save(); await this.tg.answer(q.id); return this.tg.text(null, 'Send a new first line (it is also the title on the image), or send the whole post text to replace it. I\'ll show it to you before changing anything (this waits 10 minutes).');
+      case 'ey': {
+        const pe = this.S.pendingEdit; this.S.pendingEdit = null; this.save();
+        await this.tg.setButtons(null, q.message?.message_id, [[{ text: pe && d && pe.id === d.id ? '✅ Replaced' : 'This edit expired', callback_data: 'noop' }]]);
+        if (!d || !pe || pe.id !== d.id) return this.tg.answer(q.id, 'Nothing to change');
+        const text = pe.text;
+        // one line replaces the first line of the post (and the title on the image); several lines replace the whole post text
+        if (text.includes('\n')) { d.caption = text; d.hook = text.split('\n')[0].slice(0, 200); }
+        else { const rest = this.postText(d).split('\n').slice(1).join('\n'); d.hook = text.slice(0, 200); d.title = imageTitle(text, text); d.caption = fitCaption(rest ? `${text}\n${rest}` : text); }
+        await this.tg.answer(q.id, 'Replaced');
+        await this.renderDraft(d); this.save();
+        return this.sendDraft(d);
+      }
+      case 'en': { this.S.pendingEdit = null; this.save(); await this.tg.setButtons(null, q.message?.message_id, [[{ text: '↩️ Kept the old text', callback_data: 'noop' }]]); return this.tg.answer(q.id, 'Kept the old text'); }
       case 'n': if (!d) break; this.tg.answer(q.id, 'Making a new version…'); await this.tg.setButtons(null, d.msgId, [[{ text: '🔁 Replaced by a new version', callback_data: 'noop' }]]);
         return this.once('new:' + d.id, () => this.makeDraft({ category: d.category, topic: d.topic || null, family: d.family, criterion: d.criterion, research: d.research, trend: d.trend, date: d.date, slot: d.slot, replaces: d.id, format: d.format || 'tier', locked: !!d.locked }));
       case 'r': {

@@ -9,6 +9,7 @@ import { Telegram } from '../src/telegram.js';
 import { AI } from '../src/ai.js';
 import { Agent } from '../src/agent.js';
 import { renderTierList } from '../src/render.js';
+import { spreadItems, imageTitle, shapeFormat as shapeF } from '../src/formats.js';
 import { Store, loadConfig } from '../src/util.js';
 import { Scout, parseTrendsRss } from '../src/scout.js';
 import { pickFormats, hintedFormat } from '../src/formats.js';
@@ -116,10 +117,28 @@ check('product topics use web search and show sources', () => { assert.ok(p3.tex
 
 // 7) Edit the first line
 const d3 = Object.values(store.data.drafts).find(d => d.hook.includes('best earbuds under 3000'));
-cb(`e:${d3.id}`); await waitFor(() => store.data.awaitEdit === d3.id);
+cb(`e:${d3.id}`); await waitFor(() => store.data.awaitEdit?.id === d3.id);
 msg('My own hook for this list');
+await waitFor(() => store.data.pendingEdit?.id === d3.id);
+check('edit text asks before changing the post', () => { assert.ok(sent().some(m => (m.text || '').startsWith('Replace the text of')) ); assert.ok(!store.data.drafts[d3.id].hook.startsWith('My own hook')); });
+cb(`ey:${d3.id}`);
 await waitFor(() => sent().some(m => m.method === 'sendPhoto' && (m.text || '').startsWith('My own hook')), 20000);
 check('edit text re-renders the image with your line', () => assert.ok(sent().some(m => m.method === 'sendPhoto' && m.text.includes('<code>My own hook'))));
+
+// 7b) "No, keep the old text" and an old "Edit text" tap that has expired
+cb(`e:${d3.id}`); await waitFor(() => store.data.awaitEdit?.id === d3.id);
+msg('feedback that is not meant as an edit'); await waitFor(() => store.data.pendingEdit?.text === 'feedback that is not meant as an edit');
+cb(`en:${d3.id}`); await waitFor(() => !store.data.pendingEdit);
+check('"No" keeps the old text', () => assert.ok(store.data.drafts[d3.id].hook.startsWith('My own hook')));
+store.data.awaitEdit = { id: d3.id, at: Date.now() - 11 * 60000 };
+msg('a message long after tapping Edit text'); await idle(); await new Promise(r => setTimeout(r, 300));
+check('an Edit text tap expires after 10 minutes', () => { assert.ok(!store.data.pendingEdit); assert.ok(!store.data.awaitEdit); assert.ok(store.data.drafts[d3.id].hook.startsWith('My own hook')); });
+
+// 7c) Remaking the same topic skips the older draft
+const nBefore = sent().filter(m => m.method === 'sendPhoto').length;
+msg('/new best earbuds under 3000 rupees');
+await waitFor(() => sent().filter(m => m.method === 'sendPhoto').length > nBefore, 20000); await idle();
+check('remaking a topic skips the older draft', () => { assert.equal(store.data.drafts[d3.id].status, 'skipped'); assert.ok(sent().some(m => (m.text || '').startsWith('Skipped 1 older draft'))); });
 
 // 8) Watch list via Telegram
 msg('/watch @another_acc'); await waitFor(() => store.data.watch.includes('another_acc'));
@@ -364,6 +383,19 @@ msg('hi', '888');
 await waitFor(() => sent().filter(m => m.text === 'This is a private bot.').length >= 2);
 check('after claiming, strangers are ignored', () => assert.ok(sent().filter(m => m.text === 'This is a private bot.').length >= 2));
 run2 = false; await new Promise(r => setTimeout(r, 500));
+// 16e) 2x2 graph spread and short image titles
+{
+  const sp = spreadItems([{ name: 'a', x: 2, y: 3 }, { name: 'b', x: -1, y: -4 }, { name: 'c', x: 0, y: 1 }, { name: 'd', x: 3, y: -2 }]);
+  check('2x2 scores are stretched to use the whole board', () => { assert.ok(Math.max(...sp.map(i => Math.abs(i.x - 50))) >= 45); assert.ok(Math.max(...sp.map(i => Math.abs(i.y - 50))) >= 45); assert.ok(sp.every(i => Math.abs(i.x - 50) >= 8 && Math.abs(i.y - 50) >= 8)); });
+  const legacy = spreadItems([{ name: 'a', x: 30, y: 70 }, { name: 'b', x: 60, y: 40 }]);
+  check('older 0-100 graph scores still work', () => { assert.ok(legacy[0].x < 50 && legacy[0].y > 50 && legacy[1].x > 50 && legacy[1].y < 50); });
+  const many = shapeF('matrix', { x: { low: 'a', high: 'b' }, y: { low: 'c', high: 'd' }, quadrants: {}, items: Array.from({ length: 20 }, (_, i) => ({ name: 'Item ' + i, x: (i % 2 ? 1 : -1) * (1 + i % 9), y: (i % 4 < 2 ? 1 : -1) * (2 + i % 7) })) });
+  check('a 2x2 graph keeps at most 12 items', () => assert.equal(many.matrix.items.length, 12));
+  const crowd = shapeF('matrix', { x: { low: 'a', high: 'b' }, y: { low: 'c', high: 'd' }, quadrants: {}, items: Array.from({ length: 10 }, (_, i) => ({ name: 'Crowd ' + i, x: 5 + i % 3, y: 4 + i % 4 })) });
+  check('a crowded box keeps at most 5 items', () => assert.equal(crowd.matrix.items.length, 5));
+  check('image titles stay short', () => { assert.equal(imageTitle('', 'The most dangerous habits never feel like vices. They feel like productivity:'), 'The most dangerous habits never feel like vices.'); assert.equal(imageTitle('Habits that quietly ruin your 20s:', 'x'), 'Habits that quietly ruin your 20s'); assert.ok(imageTitle('', 'word '.repeat(30)).length <= 57); });
+}
+
 mock.close();
 const failed = results.filter(r => r[0] === 'FAIL');
 for (const r of results) console.log(r[0], r[1], r[2] || '');

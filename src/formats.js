@@ -18,6 +18,35 @@ export const fitCaption = (s, n = 280) => {
   return cutWords(s, n - 1);
 };
 
+// 2x2 scores: the AI gives -10..10 (older drafts 0..100). Stretch each axis so the items use the whole board,
+// keep them off the centre lines, and return 0..100 for the template.
+export function spreadItems(items) {
+  const legacy = items.every(i => +i.x >= 0 && +i.x <= 100 && +i.y >= 0 && +i.y <= 100) && items.some(i => +i.x > 10 || +i.y > 10);
+  let raw = items.map(i => ({ name: String(i.name || '').trim(), x: legacy ? (+i.x - 50) / 5 : +i.x, y: legacy ? (+i.y - 50) / 5 : +i.y }));
+  raw.forEach(i => { if (i.x === 0) i.x = 0.1; if (i.y === 0) i.y = 0.1; });
+  // a box holds at most 5 items so it stays readable; keep the most extreme ones
+  const byQuad = {}; raw.forEach(i => (byQuad[(i.y > 0 ? 't' : 'b') + (i.x > 0 ? 'r' : 'l')] ||= []).push(i));
+  raw = Object.values(byQuad).flatMap(g => g.sort((a, b) => (Math.abs(b.x) + Math.abs(b.y)) - (Math.abs(a.x) + Math.abs(a.y))).slice(0, 5));
+  // stretch each axis to the full board, then blend with an even spread by rank on each side of the line,
+  // so items never clump while every item keeps its box and its order
+  const fix = k => {
+    const m = Math.max(...raw.map(i => Math.abs(i[k]))) || 1;
+    for (const sign of [1, -1]) {
+      const side = raw.filter(i => Math.sign(i[k]) === sign).sort((a, b) => Math.abs(a[k]) - Math.abs(b[k]));
+      side.forEach((i, r) => { const byValue = Math.abs(i[k]) / m * 9.2; const byRank = side.length === 1 ? byValue : 2 + (r / (side.length - 1)) * 7.2; i['_' + k] = sign * Math.max(1.8, Math.min(9.2, (byValue + byRank) / 2)); });
+    }
+  };
+  fix('x'); fix('y');
+  return raw.map(i => ({ name: i.name, x: Math.round((50 + i._x * 5) * 10) / 10, y: Math.round((50 + i._y * 5) * 10) / 10 }));
+}
+// the headline on the image: short. Falls back to the first sentence of the hook.
+export function imageTitle(title, hook) {
+  const t = String(title || '').trim().replace(/[:\s]+$/, '');
+  if (t && t.length <= 60) return t;
+  const h = String(hook || '').trim(); const first = h.split(/(?<=[.!?])\s/)[0].replace(/[:\s]+$/, '');
+  return first.length <= 60 ? first : cutWords(first, 56);
+}
+
 export const FORMAT_NAMES = { tier: 'Tier list', curve: 'Bell curve', matrix: '2x2 graph', iceberg: 'Iceberg' };
 export const FORMAT_WORDS = { tier: 'tier', curve: 'curve', matrix: 'graph', iceberg: 'iceberg' };
 export const PROMPTS = { tier: tierListPrompt, curve: curvePrompt, matrix: matrixPrompt, iceberg: icebergPrompt };
@@ -33,13 +62,13 @@ export function shapeFormat(format, res) {
     return { zones: zones.map(z => ({ verdict: str(z.verdict, 24), items: z.items.map(x => str(x, 40)).filter(Boolean).slice(0, 12) })) };
   }
   if (format === 'matrix') {
-    const items = (Array.isArray(res.items) ? res.items : []).filter(i => i && i.name && Number.isFinite(+i.x) && Number.isFinite(+i.y));
+    const items = (Array.isArray(res.items) ? res.items : []).filter(i => i && i.name && Number.isFinite(+i.x) && Number.isFinite(+i.y)).slice(0, 12);
     if (items.length < 6 || !res.x || !res.y) return null;
     const q = res.quadrants || {};
     return { matrix: {
-      x: { low: str(res.x.low, 24), high: str(res.x.high, 24) }, y: { low: str(res.y.low, 24), high: str(res.y.high, 24) },
-      quadrants: { tl: str(q.tl, 26), tr: str(q.tr, 26), bl: str(q.bl, 26), br: str(q.br, 26) },
-      items: items.slice(0, 16).map(i => ({ name: str(i.name, 32), x: Math.max(0, Math.min(100, +i.x)), y: Math.max(0, Math.min(100, +i.y)) }))
+      x: { low: cutWords(res.x.low, 24), high: cutWords(res.x.high, 24) }, y: { low: cutWords(res.y.low, 24), high: cutWords(res.y.high, 24) },
+      quadrants: { tl: cutWords(q.tl, 20), tr: cutWords(q.tr, 20), bl: cutWords(q.bl, 20), br: cutWords(q.br, 20) },
+      items: spreadItems(items).map(i => ({ ...i, name: cutWords(i.name, 30) }))
     } };
   }
   if (format === 'iceberg') {

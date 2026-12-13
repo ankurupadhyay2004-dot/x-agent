@@ -396,6 +396,17 @@ run2 = false; await new Promise(r => setTimeout(r, 500));
   check('image titles stay short', () => { assert.equal(imageTitle('', 'The most dangerous habits never feel like vices. They feel like productivity:'), 'The most dangerous habits never feel like vices.'); assert.equal(imageTitle('Habits that quietly ruin your 20s:', 'x'), 'Habits that quietly ruin your 20s'); assert.ok(imageTitle('', 'word '.repeat(30)).length <= 57); });
 }
 
+// 16f) /update
+{
+  agent.updater = async () => ({ changed: false, head: 'abc123 latest' });
+  await agent.onUpdate({ message: { message_id: 1, from: { id: +OWNER }, chat: { id: +OWNER }, text: '/update' } });
+  check('/update says when it is already up to date', () => assert.ok(sent().some(m => (m.text || '') === 'Already up to date (abc123 latest).')));
+  agent.updater = async () => ({ changed: true, head: 'def456 newer' });
+  await agent.onUpdate({ message: { message_id: 1, from: { id: +OWNER }, chat: { id: +OWNER }, text: '/update' } });
+  check('/update reports the new version', () => assert.ok(sent().some(m => (m.text || '').startsWith('Updated to def456 newer.'))));
+  agent.updater = null;
+}
+
 mock.close();
 const failed = results.filter(r => r[0] === 'FAIL');
 for (const r of results) console.log(r[0], r[1], r[2] || '');

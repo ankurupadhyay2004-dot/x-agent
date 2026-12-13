@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { execFile } from 'node:child_process';
 import path from 'node:path';
 import { ROOT, log, warn, sleep, zonedParts, toMin, fmt12, shortId } from './util.js';
 import { tierListPrompt, replyPrompt, mentionReplyPrompt, trendsPrompt, weeklyPrompt, screenshotReplyPrompt, planPrompt, reviewPrompt } from './ai.js';
@@ -11,6 +12,18 @@ import { Scout } from './scout.js';
 const IMG_DIR = path.join(ROOT, 'data', 'images');
 const escHtml = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const RESEARCH_HINT = /(under|below|best|top \d|price|₹|\brs\b|buy|budget|\bvs\b|cheapest|affordable)/i;
+
+// /update: git pull in the app folder; reinstall packages only if they changed
+const run = (cmd, args, timeout = 120000) => new Promise((res, rej) => execFile(cmd, args, { cwd: ROOT, timeout }, (e, out, err) => e ? rej(new Error((err || e.message).trim())) : res(String(out).trim())));
+async function selfUpdate() {
+  const before = await run('git', ['rev-parse', '--short', 'HEAD']);
+  await run('git', ['pull', '--ff-only', '-q']);
+  const head = await run('git', ['log', '--oneline', '-1']);
+  if (head.startsWith(before)) return { changed: false, head };
+  const files = await run('git', ['diff', '--name-only', before, 'HEAD']);
+  if (/package(-lock)?\.json/.test(files)) await run('npm', ['install', '--omit=dev', '--no-audit', '--no-fund'], 600000);
+  return { changed: true, head };
+}
 
 export class Agent {
   constructor({ cfg, store, x, tg, ai, render, now = () => new Date() }) {
@@ -518,7 +531,7 @@ export class Agent {
     switch (cmd.toLowerCase().replace(/@.*$/, '')) {
       case '/connect': return this.startConnect();
       case '/start': case '/help':
-        if (this.manual) return this.tg.text(null, `Manual mode: I make the posts, you post them on X.\n\n/new <topic> make a post now, e.g. /new ranking programming languages by job value\n/new make a post from the topic bank\n/new curve <topic>, /new graph <topic>, /new iceberg <topic> pick the format\n/idea <topic> add your own idea; it goes out next\n/today today's posts\n/topics which topics and formats you rated best\n/ideas today's trending post ideas\n/scout check today's trends now and queue the best ideas\n/report weekly report now\n/pause and /resume\n\nWant a reply to someone's post? Send me a screenshot of it (or paste its text).\nWant ideas from what's trending on X? Send a screenshot of X's Trending tab with the caption: trends\n\n${this.statusText()}`);
+        if (this.manual) return this.tg.text(null, `Manual mode: I make the posts, you post them on X.\n\n/new <topic> make a post now, e.g. /new ranking programming languages by job value\n/new make a post from the topic bank\n/new curve <topic>, /new graph <topic>, /new iceberg <topic> pick the format\n/idea <topic> add your own idea; it goes out next\n/today today's posts\n/topics which topics and formats you rated best\n/ideas today's trending post ideas\n/scout check today's trends now and queue the best ideas\n/report weekly report now\n/pause and /resume\n/update get the latest version of me from GitHub\n\nWant a reply to someone's post? Send me a screenshot of it (or paste its text).\nWant ideas from what's trending on X? Send a screenshot of X's Trending tab with the caption: trends\n\n${this.statusText()}`);
         return this.tg.text(null, `Commands:\n/connect link your X account (once)\n/new <topic> make a post now, e.g. /new ranking programming languages by job value\n/new make a post from the topic bank\n/idea <topic> add your own idea; it goes out next\n/topics what's working and how many ideas are left\n/today see today's posts\n/watch @a @b watch accounts for fast replies\n/unwatch @a stop watching\n/list watched accounts\n/ideas today's trending post ideas\n/scout check today's trends now and queue the best ideas\n/report weekly report now\n/spend today's X spend\n/pause and /resume\n\n${this.statusText()}`);
       case '/new': {
         // "/new curve chai", "/new iceberg", "/new graph side hustles": pick the format by its first word
@@ -570,6 +583,16 @@ export class Agent {
       case '/report': return this.once('weekly', () => this.sendWeekly());
       case '/spend': if (this.manual) return this.tg.text(null, 'Manual mode: no X API costs. Only the AI and the server cost money.');
       { const s = this.spendToday(); return this.tg.text(null, `Today: $${s.usd.toFixed(3)} of $${this.cfg.budget.daily_usd_cap}\nPosts read: ${s.read}\nOwn data reads: ${s.owned}\nPosts made: ${s.post}\nReplies made: ${s.reply}`); }
+      case '/update': {
+        // pull the latest version from GitHub and restart (the service comes straight back up)
+        await this.tg.text(null, 'Checking GitHub for a new version…');
+        let r; try { r = await (this.updater || selfUpdate)(); } catch (e) { return this.tg.text(null, `Update failed: ${String(e.message || e).slice(0, 300)}`); }
+        if (!r.changed) return this.tg.text(null, `Already up to date (${r.head}).`);
+        this.save();
+        await this.tg.text(null, `Updated to ${r.head}. Restarting, back in about 15 seconds.`);
+        if (!this.updater) setTimeout(() => process.exit(0), 1500);
+        return;
+      }
       case '/pause': this.S.paused = true; this.save(); return this.tg.text(null, 'Paused. Nothing will be posted and live alerts are off. Send /resume to continue.');
       case '/resume': this.S.paused = false; this.save(); return this.tg.text(null, `Running again. ${this.statusText()}`);
       default: return this.tg.text(null, 'I didn\'t get that. Send /help for commands.');
